@@ -1063,8 +1063,9 @@ document.querySelectorAll('button[data-edits]').forEach(setupEditButton);
 // and comes back to the front when its section appears later in the load. The
 // AMCSD Record box, shown only when a record can't be loaded, isn't a tab: it
 // stays above the tabs so the problem can't sit unseen behind one.
-// When the tabs don't fit on one row (a narrow window), they give way to a
-// single tab holding a dropdown of the sections: a second row of tabs would
+// When the tabs don't fit on one row they first get tighter (less padding,
+// smaller text), and only if that isn't enough (a narrow window) give way to
+// a single tab holding a dropdown of the sections: a second row of tabs would
 // leave the first floating above the card.
 const ACTIVE_TAB_KEY = 'cifViewerTab';
 
@@ -1121,11 +1122,14 @@ function setupFolderTabs() {
     if (section) section.querySelectorAll('textarea').forEach(t => { if (t.style.height) autoSizeTextarea(t); });
   };
   const shown = () => sections.filter(section => !section.hidden);
-  // Tabs or dropdown: the tabs are measured on one row, and if they run past
-  // the card's width the dropdown is used instead.
+  // Tabs, tighter tabs or dropdown: the tabs are measured on one row, at their
+  // full size and then tighter, and the first that fits the card's width is used.
   const fit = () => {
-    bar.classList.remove('compact');
-    bar.classList.toggle('compact', bar.scrollWidth > bar.clientWidth + 1);
+    const overflows = () => bar.scrollWidth > bar.clientWidth + 1;
+    bar.classList.remove('tight', 'compact');
+    if (!overflows()) return;
+    bar.classList.add('tight');
+    if (overflows()) bar.classList.replace('tight', 'compact');
   };
   const refresh = () => {
     for (const [section, tab] of tabs) tab.hidden = section.hidden;

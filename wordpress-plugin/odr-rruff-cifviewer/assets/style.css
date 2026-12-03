@@ -833,7 +833,8 @@
    sections, and only the chosen section's card shows, joined to its tab like an
    open folder. The section's own title is left out: its tab names it.
    The tabs stay on one row, all sitting on the card, narrowing with the
-   window. When even then they don't fit (.compact, set by app.js), a single
+   window. When they don't fit, app.js makes them tighter (.tight: less
+   padding, smaller text), and when even that doesn't fit (.compact) a single
    tab with a dropdown of the sections takes their place: a second row would
    leave the first floating above the card. */
 .cif-viewer-app .folder-tabs {
@@ -846,6 +847,21 @@
 .cif-viewer-app .folder-tabs.compact .folder-tab,
 .cif-viewer-app .folder-tabs:not(.compact) .folder-tab-picker {
   display: none;
+}
+
+.cif-viewer-app .folder-tabs.tight {
+  gap: 0.2rem;
+}
+
+.cif-viewer-app .folder-tabs.tight .folder-tab {
+  padding: 0.55rem 0.7rem;
+  font-size: 0.85rem;
+}
+
+/* Kept free of the theme's own select border, so it reads as a tab. */
+.cif-viewer-app .folder-tabs .folder-tab-picker {
+  border: 0;
+  box-shadow: none;
 }
 
 .cif-viewer-app .folder-tab-picker {
