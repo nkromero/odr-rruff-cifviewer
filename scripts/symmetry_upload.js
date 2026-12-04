@@ -37,7 +37,8 @@
 //                                                      RETIRED_GROUP_IDS in space_group_csv.js)
 // Options: --group <GroupID> or --limit <n> to only take some groups; --gap <ms> to space API
 // calls further apart than MIN_REQUEST_GAP_MS (e.g. --gap 3000 when the server is busy);
-// --start <GroupID> to resume from that group; --no-fetch (with --send) to skip the bulk fetch
+// --start <GroupID> to resume from that group; --all-fields (with --send) to send every field,
+// not only SEND_KEYS, e.g. after --create; --no-fetch (with --send) to skip the bulk fetch
 // and send every field without comparing, e.g. for newly added fields.
 //
 // --send fetches every record in one call (GET dataset/<uuid>.json; a record missing from it is
@@ -85,7 +86,9 @@ const ALL_FIELDS = {
 // The fields --send sets and --check compares. The others are already in ODR, so only the
 // reciprocal space fields are sent now; add a key back here to send it again.
 const SEND_KEYS = ['SymmetryOphkls', 'ReciprocalSymmetryOpMs'];
-const SEND_FIELDS = Object.fromEntries(SEND_KEYS.map(k => [k, ALL_FIELDS[k]]));
+// --all-fields sends every field instead, e.g. for a record just made with --create.
+const SEND_FIELDS = process.argv.includes('--all-fields') ? { ...ALL_FIELDS }
+  : Object.fromEntries(SEND_KEYS.map(k => [k, ALL_FIELDS[k]]));
 // Groups in the .txt that get no record of their own: same group as another record, under a
 // different name. They stay in the .txt so the calculations recognize both names.
 const SKIP_GROUPS = { 'F4/m2/m2/m': 'same group as F4/mmm' };

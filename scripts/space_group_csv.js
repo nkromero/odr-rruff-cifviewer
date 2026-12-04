@@ -55,7 +55,6 @@
 // after it keep theirs (the ODR symmetry records are matched to groups by GroupID).
 const RETIRED_GROUP_IDS = {
   37: 'P2_1/c:1 (same generators as P2/m:1)',
-  154: 'C2_1/d',
 };
 
 const fs = require('fs');

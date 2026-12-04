@@ -151,6 +151,7 @@
 {"uuid":"431c9bd938a343850493b83a5276","id":151,"name":"F2/m:3","number":12,"system":"monoclinic","pointGroup":"2/m","lattice":"F"},
 {"uuid":"d7e6d2ff544ee95a50318bf75750","id":152,"name":"F2/d:3","number":15,"system":"monoclinic","pointGroup":"2/m","lattice":"F"},
 {"uuid":"d48bb61d70bbcd4a7ce252e02312","id":153,"name":"C-42b","number":117,"system":"tetragonal","pointGroup":"-42m","lattice":"C"},
+{"uuid":"69790e3a4cc16f166eab4712e95b","id":154,"name":"C2_1/d:1","number":14,"system":"monoclinic","pointGroup":"2/m","lattice":"C"},
 {"uuid":"2221dbb8e4ad8810e812003fbebb","id":155,"name":"F-4d2","number":122,"system":"tetragonal","pointGroup":"-42m","lattice":"F"},
 {"uuid":"09914d1acb5b2e7bf52417158303","id":156,"name":"Fdd","number":43,"system":"orthorhombic","pointGroup":"2mm","lattice":"F"},
 {"uuid":"27e22c4ed7033f19c56300aa6a9a","id":157,"name":"P222","number":16,"system":"orthorhombic","pointGroup":"222","lattice":"P"},
