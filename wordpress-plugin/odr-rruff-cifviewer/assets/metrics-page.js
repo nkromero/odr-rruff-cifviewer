@@ -15,6 +15,12 @@ const BALANCED = 0.0005;
 const charged = r => has(r.netCharge) && !r.nativeElement;
 const GROUPS = [
   {
+    // The distance histograms (bond-lengths.js), from their own file; no counts or table.
+    title: 'Bond lengths',
+    bondLengths: true,
+    metrics: [],
+  },
+  {
     title: 'Charge balance',
     histogram: true,
     metrics: [
@@ -90,57 +96,148 @@ const HIDDEN = [
 ];
 const METRICS = new Map([...GROUPS.flatMap(g => g.metrics), ...HIDDEN].filter(m => m.id).map(m => [m.id, m]));
 
-// --- The net charge histogram: bins 0.05 wide, centred on multiples of 0.05 (the 0 bin is
-// -0.025 to +0.025), across ±range, with one bar each for everything below and above. ---
-const BIN = 0.05;
+// --- The net charge histogram: bins `bin` wide (0.05), centred on multiples of it (the 0 bin is
+// -0.025 to +0.025), across ±range, with one bar each for everything below and above. The range
+// is picked from the buttons or typed in the Custom box, or dragged across the chart to zoom in
+// (zoom: the first and last bin shown, which needn't be either side of 0). ---
 const CHARGE_RANGES = [0.5, 1, 2, 5];
-const chart = { range: 0.5, log: true };
-const binOf = x => Math.round(x / BIN);
-const edge = k => (k * BIN).toFixed(3);
+// The most bars a custom range may make.
+const MAX_CHARGE_BARS = 2001;
+const chart = { range: 0.5, bin: 0.05, log: true, customRange: false, zoom: null };
+// The bins shown, as bin numbers.
+const chargeSpan = () => chart.zoom || { kmin: -binOf(chart.range, chart.bin), kmax: binOf(chart.range, chart.bin) };
+// Where the chart last put its bars, for dragging to zoom; dragged, so the click that ends a drag
+// doesn't pick a bar.
+let chargeView = null, chargeDragged = false;
+const binOf = (x, bin) => Math.round(x / bin);
+const edge = (k, bin) => String(+(k * bin).toFixed(4));
 
-// A filter for one bar ("charge:<k>", "charge:below:<range>" or "charge:above:<range>").
+// A filter for one bar ("charge:<k>:<bin>", or "charge:below:<k>:<bin>" / "charge:above:<k>:<bin>"
+// for everything in bins below / above bin k).
 function chargeBinFilter(id) {
-  const [, a, b] = id.split(':');
-  if (a === 'below') return { label: `Net charge below ${edge(-binOf(+b) - 0.5)}`, test: r => charged(r) && binOf(r.netCharge) < -binOf(+b) };
-  if (a === 'above') return { label: `Net charge above ${edge(binOf(+b) + 0.5)}`, test: r => charged(r) && binOf(r.netCharge) > binOf(+b) };
-  const k = +a;
-  return { label: `Net charge ${edge(k - 0.5)} to ${edge(k + 0.5)}`, test: r => charged(r) && binOf(r.netCharge) === k };
+  const [, a, b, c] = id.split(':');
+  if (a === 'below' || a === 'above') {
+    const bin = +c || 0.05, k = +b;
+    return a === 'below'
+      ? { label: `Net charge below ${edge(k - 0.5, bin)}`, test: r => charged(r) && binOf(r.netCharge, bin) < k }
+      : { label: `Net charge above ${edge(k + 0.5, bin)}`, test: r => charged(r) && binOf(r.netCharge, bin) > k };
+  }
+  const k = +a, bin = +b || 0.05;
+  return { label: `Net charge ${edge(k - 0.5, bin)} to ${edge(k + 0.5, bin)}`, test: r => charged(r) && binOf(r.netCharge, bin) === k };
+}
+
+// A step for the charge axis's labels: about ten across a span.
+function chargeTickStep(span) {
+  const raw = span / 10, mag = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 2.5, 5, 10].map(m => m * mag).find(m => m >= raw - 1e-12);
+}
+
+// The Custom range box keeps the chart on what was typed (while it makes at least one bar and
+// no more than MAX_CHARGE_BARS), and a range button clears it again. Wired once per box;
+// renderHistogram only redraws the chart and the buttons, so typing keeps its place.
+function setupChargeControls(box) {
+  const input = box.querySelector('.customRange input');
+  if (chart.customRange) { input.value = chart.range; input.parentElement.classList.add('on'); }
+  input.addEventListener('input', () => {
+    const v = Number(input.value);
+    const ok = v > 0 && binOf(v, chart.bin) >= 1 && 2 * binOf(v, chart.bin) + 3 <= MAX_CHARGE_BARS;
+    input.classList.toggle('bad', Boolean(input.value) && !ok);
+    if (!ok) return;
+    chart.range = v;
+    chart.customRange = true;
+    chart.zoom = null;
+    input.parentElement.classList.add('on');
+    renderHistogram(box);
+  });
+  box.querySelector('.zoomOut').addEventListener('click', () => { chart.zoom = null; renderHistogram(box); });
+
+  // Dragging across the chart zooms in on those bins. A drag starts once the pointer has moved a
+  // few pixels, so a plain click still picks a bar.
+  const svg = box.querySelector('svg');
+  const xOf = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()).x; };
+  const v = () => chargeView;
+  const clampX = x => Math.min(v().right, Math.max(v().left, x));
+  const kAt = x => Math.min(v().kmax, Math.max(v().kmin, v().kmin + Math.floor((clampX(x) - v().left) / v().slot)));
+  let drag = null;
+  svg.addEventListener('pointerdown', e => { if (!e.button && chargeView) drag = { x0: clampX(xOf(e)), id: e.pointerId, rect: null }; });
+  svg.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const x = clampX(xOf(e));
+    if (!drag.rect) {
+      if (Math.abs(x - drag.x0) < 5) return;
+      drag.rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      drag.rect.setAttribute('class', 'zoomSel');
+      drag.rect.setAttribute('y', v().T);
+      drag.rect.setAttribute('height', v().ph);
+      svg.appendChild(drag.rect);
+      svg.setPointerCapture(drag.id);
+    }
+    drag.rect.setAttribute('x', Math.min(x, drag.x0));
+    drag.rect.setAttribute('width', Math.abs(x - drag.x0));
+  });
+  const end = e => {
+    if (!drag) return;
+    const { x0, rect } = drag;
+    drag = null;
+    if (!rect) return;
+    rect.remove();
+    chargeDragged = true;
+    setTimeout(() => { chargeDragged = false; });
+    if (e.type !== 'pointerup') return;
+    const x = clampX(xOf(e));
+    const kmin = kAt(Math.min(x, x0)), kmax = kAt(Math.max(x, x0));
+    if (kmax <= kmin) return;
+    chart.zoom = { kmin, kmax };
+    renderHistogram(box);
+  };
+  svg.addEventListener('pointerup', end);
+  svg.addEventListener('pointercancel', end);
 }
 const filterOf = id => (id.startsWith('charge:') ? chargeBinFilter(id) : METRICS.get(id));
 
 function renderHistogram(box) {
-  const kmax = binOf(chart.range);
+  const { bin } = chart;
+  const { kmin, kmax } = chargeSpan();
   const counts = new Map();
   let below = 0, above = 0;
   for (const r of state.rows) {
     if (!charged(r)) continue;
-    const k = binOf(r.netCharge);
-    if (k < -kmax) below++;
+    const k = binOf(r.netCharge, bin);
+    if (k < kmin) below++;
     else if (k > kmax) above++;
     else counts.set(k, (counts.get(k) || 0) + 1);
   }
-  const bars = [{ id: `charge:below:${chart.range}`, n: below, outside: true }];
-  for (let k = -kmax; k <= kmax; k++) bars.push({ id: `charge:${k}`, n: counts.get(k) || 0 });
-  bars.push({ id: `charge:above:${chart.range}`, n: above, outside: true });
+  const bars = [{ id: `charge:below:${kmin}:${bin}`, n: below, outside: true }];
+  for (let k = kmin; k <= kmax; k++) bars.push({ id: `charge:${k}:${bin}`, n: counts.get(k) || 0 });
+  bars.push({ id: `charge:above:${kmax}:${bin}`, n: above, outside: true });
 
-  const W = 1000, H = 300, L = 56, R = 8, T = 10, B = 42, pw = W - L - R, ph = H - T - B;
+  const [W, H] = chartSize(box.querySelector('svg'), 300);
+  const L = 56, R = 8, T = 10, B = 42, pw = W - L - R, ph = H - T - B;
   const slot = pw / (bars.length + 2); // a slot's gap each side of the two outside bars
   const x = i => L + (i + (i > 0) + (i === bars.length - 1)) * slot;
   const max = Math.max(1, ...bars.map(b => b.n));
   const y = chart.log ? n => T + ph - (ph * Math.log10(n + 1)) / Math.log10(max + 1) : n => T + ph - (ph * n) / max;
   const ticks = chart.log ? [1, 10, 100, 1000, 10000].filter(t => t <= max) : niceTicks(max);
-  const step = { 0.5: 0.1, 1: 0.25, 2: 0.5, 5: 1 }[chart.range];
+  const lo = (kmin - 0.5) * bin, hi = (kmax + 0.5) * bin;
+  const step = chargeTickStep((kmax - kmin) * bin);
+  // Where a net charge falls along the axis (bin k's middle is k * bin).
+  const at = v => x(1) + slot / 2 + (v / bin - kmin) * slot;
+  const zero = at(0);
+  chargeView = { left: x(1), right: x(bars.length - 2) + slot, slot, kmin, kmax, T, ph };
   const parts = [];
   for (const t of ticks) parts.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/><text class="axis" x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${t.toLocaleString()}</text>`);
-  for (let v = -chart.range; v <= chart.range + 1e-9; v += step) {
-    const cx = x(binOf(v) + kmax + 1) + slot / 2;
-    parts.push(`<line class="grid" x1="${cx}" x2="${cx}" y1="${T + ph}" y2="${T + ph + 4}"/><text class="axis" x="${cx}" y="${T + ph + 18}" text-anchor="middle">${+v.toFixed(2)}</text>`);
+  // Labels at multiples of the step, placed by value (a custom range or bin needn't line up).
+  // "below" and "above" sit at the ends, reading inward; ticks too close to them are left out.
+  const first = x(0), last = x(bars.length - 1) + slot;
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) {
+    const cx = at(v);
+    if (cx < first + 58 || cx > last - 58) continue;
+    parts.push(`<line class="grid" x1="${cx}" x2="${cx}" y1="${T + ph}" y2="${T + ph + 4}"/><text class="axis" x="${cx}" y="${T + ph + 18}" text-anchor="middle">${+v.toFixed(3)}</text>`);
   }
-  parts.push(`<text class="axis" x="${x(0) + slot / 2}" y="${T + ph + 18}" text-anchor="middle">below</text>`);
-  parts.push(`<text class="axis" x="${x(bars.length - 1) + slot / 2}" y="${T + ph + 18}" text-anchor="middle">above</text>`);
+  parts.push(`<text class="axis" x="${first}" y="${T + ph + 18}" text-anchor="start">below</text>`);
+  parts.push(`<text class="axis" x="${last}" y="${T + ph + 18}" text-anchor="end">above</text>`);
   parts.push(`<text class="axis" x="${L + pw / 2}" y="${H - 4}" text-anchor="middle">net charge per formula unit</text>`);
-  const zero = x(kmax + 1) + slot / 2;
-  parts.push(`<line class="zero" x1="${zero}" x2="${zero}" y1="${T}" y2="${T + ph}"/>`);
+  if (lo <= 0 && hi >= 0) parts.push(`<line class="zero" x1="${zero}" x2="${zero}" y1="${T}" y2="${T + ph}"/>`);
   bars.forEach((b, i) => {
     const label = filterOf(b.id).label;
     const top = b.n ? y(b.n) : T + ph;
@@ -151,6 +248,7 @@ function renderHistogram(box) {
   });
   box.querySelector('svg').innerHTML = parts.join('');
   box.querySelectorAll('.bin').forEach(g => g.addEventListener('click', () => {
+    if (chargeDragged) return;
     setFilter(g.dataset.filter);
     $('metricsExplorer').scrollIntoView({ behavior: 'smooth' });
   }));
@@ -166,7 +264,18 @@ function renderHistogram(box) {
       el.appendChild(button);
     }
   };
-  seg('.ranges', CHARGE_RANGES.map(r => [`±${r}`, r]), () => chart.range, v => { chart.range = v; });
+  // A range button clears the Custom box; only the box is marked while it's in use.
+  const clearCustom = () => {
+    const input = box.querySelector('.customRange input');
+    input.value = '';
+    input.classList.remove('bad');
+    input.parentElement.classList.remove('on');
+  };
+  seg('.ranges', CHARGE_RANGES.map(r => [`±${r}`, r]), () => (chart.customRange || chart.zoom ? null : chart.range), v => { chart.range = v; chart.customRange = false; chart.zoom = null; clearCustom(); });
+  box.querySelector('.customRange').classList.toggle('on', chart.customRange && !chart.zoom);
+  const zoomOut = box.querySelector('.zoomOut');
+  zoomOut.hidden = !chart.zoom;
+  zoomOut.title = chart.zoom ? `Zoomed in on ${edge(lo / bin, bin)} to ${edge(hi / bin, bin)}` : '';
   seg('.scales', [['Log', true], ['Linear', false]], () => chart.log, v => { chart.log = v; });
 }
 
@@ -211,9 +320,9 @@ const DETAIL_FIELDS = [
 
 const PAGE_SIZE = 100;
 const state = { rows: [], charges: [], hasMetrics: false, columns: COLUMNS, filter: '', search: '', sort: null, desc: false, page: 0, tab: 0 };
-// Charge balance comes from the charge file, which ships with the plugin; the other groups
-// need metrics.json.
-const available = group => group.histogram || state.hasMetrics;
+// Charge balance comes from the charge file and Bond lengths from the bond length file, which
+// ship with the plugin; the other groups need metrics.json.
+const available = group => group.histogram || group.bondLengths || state.hasMetrics;
 const $ = id => document.getElementById(id);
 
 function count(id) {
@@ -221,7 +330,7 @@ function count(id) {
   return state.rows.filter(m.test).length;
 }
 
-// One group at a time, picked from tabs above it (the first, Charge balance, to start), so
+// One group at a time, picked from tabs above it (the first, Bond lengths, to start), so
 // the table of structures sits right under the counts and chart that filter it.
 function renderSummary() {
   const summary = $('metricsSummary');
@@ -241,6 +350,8 @@ function renderSummary() {
     tabs.appendChild(tab);
   });
   summary.appendChild(tabs);
+  // The table of structures (and the metrics.json picker) are for the counts, not the bond lengths.
+  $('metricsView').classList.toggle('bondLengthsTab', Boolean(GROUPS[state.tab].bondLengths));
   for (const group of [GROUPS[state.tab]]) {
     const section = document.createElement('section');
     section.className = 'group';
@@ -252,10 +363,22 @@ function renderSummary() {
     if (group.histogram) {
       const box = document.createElement('div');
       box.className = 'chargeHistogram';
-      box.innerHTML = '<div class="chartControls">Range <span class="seg ranges"></span> Count scale <span class="seg scales"></span></div>'
+      box.innerHTML = '<div class="chartControls">Range <span class="seg ranges"></span>'
+        + '<label class="custom customRange">Custom ± <input type="number" min="0.05" max="50" step="0.1" placeholder="0.3"></label>'
+        + ' Count scale <span class="seg scales"></span>'
+        + '<button type="button" class="zoomOut" hidden>Zoom out</button>'
+        + '<span class="dragHint">Drag across the chart to zoom in</span></div>'
         + '<svg viewBox="0 0 1000 300" role="img" aria-label="Histogram of net charge per formula unit"></svg>';
       section.insertBefore(box, cards);
+      setupChargeControls(box);
+      addEnlarge(box, () => renderHistogram(box));
       renderHistogram(box);
+    }
+    if (group.bondLengths) {
+      const box = document.createElement('div');
+      box.className = 'chargeHistogram bondLengths';
+      section.insertBefore(box, cards);
+      renderBondLengths(box);
     }
     for (const m of group.metrics) {
       const card = document.createElement('button');
@@ -276,6 +399,41 @@ function renderSummary() {
     summary.appendChild(section);
   }
   summary.querySelectorAll('.card, .bin').forEach(c => c.classList.toggle('active', c.dataset.filter === state.filter));
+}
+
+// The Bond lengths tab: its file (data/bond_lengths.json, from scripts/distance_histograms.js,
+// committed with the plugin; the plugin passes odrRruffCifViewer.bondLengthsUrl) is fetched the
+// first time the tab is opened.
+let bondLengths = null;
+function renderBondLengths(box) {
+  const show = data => addEnlarge(box, BondLengths.render(box, data));
+  if (bondLengths) { show(bondLengths); return; }
+  box.textContent = 'Loading…';
+  const config = window.odrRruffCifViewer || {};
+  fetch(config.bondLengthsUrl || 'wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json')
+    .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
+    .then(data => { bondLengths = data; if (box.isConnected) show(data); })
+    .catch(e => { box.textContent = `Couldn't load the bond lengths (${e.message}).`; });
+}
+
+// An Enlarge button at the end of a chart's controls: it opens the chart's box (controls, chart
+// and anything under it) over the whole window, and Close (or Escape) puts it back. The chart is
+// redrawn whenever its size changes, so it always fills its space.
+function addEnlarge(box, redraw) {
+  const svg = box.querySelector('svg');
+  let drawn = '';
+  new ResizeObserver(() => requestAnimationFrame(() => {
+    const size = `${svg.clientWidth}x${box.classList.contains('big') ? svg.clientHeight : ''}`;
+    if (size !== drawn && svg.clientWidth) { drawn = size; redraw(); }
+  })).observe(box);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'enlarge';
+  const set = big => { box.classList.toggle('big', big); button.textContent = big ? 'Close ✕' : 'Enlarge ⤢'; };
+  set(false);
+  button.addEventListener('click', () => set(!box.classList.contains('big')));
+  box.addEventListener('keydown', e => { if (e.key === 'Escape' && box.classList.contains('big')) set(false); });
+  box.querySelector('.chartControls').appendChild(button);
 }
 
 // The structures with no charge, each with why, shown in full under the Charge balance

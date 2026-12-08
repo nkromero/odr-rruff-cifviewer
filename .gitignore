@@ -20,3 +20,6 @@ data/symmetry_fields.json
 data/symmetry_all_records.json
 data/symmetry_check.json
 data/symmetry_send*.log
+data/amcsd_fields.json
+data/distance_summary.json
+data/distance_sent.json
