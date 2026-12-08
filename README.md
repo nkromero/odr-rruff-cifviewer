@@ -124,6 +124,17 @@ node scripts/net_charge.mjs ../odr-rruff-mineralcalc path/to/pull wordpress-plug
 The pull logs in with the `.env` login and skips pages already saved; delete the
 folder for a fresh one.
 
+The **Bond lengths** tab doesn't need it either. It shows a histogram of the
+distances from silicon (sites at least 90% Si) to every atom within 4 Å, from
+`wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json`, also committed.
+Click a neighbour under the chart to show only it. To regenerate the file (no API
+calls; the records come from a pull or a saved record cache):
+
+```bash
+node scripts/distance_upload.js path/to/pull --csv path/to/distances     # every distance as CSV, ~6 minutes
+node scripts/distance_histograms.js path/to/distances wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json --elements Si
+```
+
 ## Symmetry page
 
 A separate page listing every space group in the ODR symmetry database, under

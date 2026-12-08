@@ -165,7 +165,86 @@
 
 #metricsView .chargeHistogram .axis {
   fill: var(--m-muted);
-  font-size: 11px;
+  font-size: 12px;
+}
+
+/* Enlarge: the chart box over the whole window, the chart filling what the controls leave. */
+#metricsView .chartControls .enlarge {
+  font: inherit;
+  color: var(--m-accent);
+  background: var(--m-bg);
+  border: 1px solid var(--m-border);
+  border-radius: 6px;
+  padding: 0.15rem 0.6rem;
+  margin: 0 0 0 auto;
+  cursor: pointer;
+}
+
+#metricsView .chartControls .enlarge:hover {
+  border-color: var(--m-accent);
+}
+
+#metricsView .chargeHistogram.big {
+  position: fixed;
+  inset: 1rem;
+  z-index: 10000;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45);
+}
+
+#metricsView .chargeHistogram.big svg {
+  flex: 1 1 0;
+  min-height: 300px;
+  height: auto;
+}
+
+/* Enlarged, the neighbour list keeps to a third of the window and scrolls, so the chart gets
+   the rest. */
+#metricsView .bondLengths.big .neighbours {
+  flex: 0 1 auto;
+  max-height: 33vh;
+  overflow: auto;
+}
+
+/* Dragging across either chart zooms in: the selection while dragging, the Charge balance
+   chart's Zoom out button and its hint. */
+#metricsView .chargeHistogram svg {
+  touch-action: none;
+  user-select: none;
+}
+
+#metricsView .bondLengths svg {
+  cursor: crosshair;
+}
+
+#metricsView .chartControls .zoomOut {
+  font: inherit;
+  color: #ffffff;
+  background: var(--m-accent);
+  border: 1px solid var(--m-accent);
+  border-radius: 6px;
+  padding: 0.15rem 0.6rem;
+  margin: 0;
+  cursor: pointer;
+}
+
+#metricsView .chartControls .zoomOut[hidden] {
+  display: none;
+}
+
+#metricsView .chartControls .dragHint {
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+#metricsView .chargeHistogram .zoomSel {
+  fill: rgba(43, 108, 176, 0.15);
+  stroke: #2b6cb0;
+  stroke-width: 1;
+  pointer-events: none;
 }
 
 #metricsView .chargeHistogram .grid {
@@ -197,6 +276,141 @@
 #metricsView .chargeHistogram .bin:hover .bar,
 #metricsView .chargeHistogram .bin.active .bar {
   fill: #1a4472;
+}
+
+/* The Bond lengths tab (bond-lengths.js): the chart box and controls are the charge
+   histogram's; these are its extras. It has no table of structures under it. */
+#metricsView.bondLengthsTab #metricsExplorer,
+#metricsView.bondLengthsTab #metricsLoadPanel {
+  display: none;
+}
+
+/* Labels and number boxes in either chart's controls (Custom boxes, From/To). */
+#metricsView .chartControls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-right: 0.8rem;
+}
+
+#metricsView .chartControls input[type=number] {
+  width: 4rem;
+  font: inherit;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid var(--m-border);
+  border-radius: 6px;
+}
+
+#metricsView .chartControls label.custom.on input {
+  border-color: var(--m-accent);
+  box-shadow: 0 0 0 1px var(--m-accent);
+}
+
+/* A custom value the chart can't use (too many bars, or not above 0). */
+#metricsView .chartControls input[type=number].bad {
+  border-color: #c53030;
+  box-shadow: 0 0 0 1px #c53030;
+}
+
+/* Each part of a stacked bar has its neighbour's colour; hovering darkens the whole bar. */
+#metricsView .bondLengths .lengthBin:hover .bar {
+  filter: brightness(0.7);
+}
+
+#metricsView .bondLengths .neighbours {
+  margin-top: 0.6rem;
+  border-top: 1px solid var(--m-border);
+  padding-top: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--m-muted);
+}
+
+#metricsView .bondLengths .neighbours .head {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 0.4rem;
+}
+
+#metricsView .bondLengths .neighbours .head strong {
+  color: var(--m-fg, #222222);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+#metricsView .bondLengths .showAll {
+  font: inherit;
+  color: var(--m-accent);
+  background: none;
+  border: 1px solid var(--m-border);
+  border-radius: 6px;
+  padding: 0.1rem 0.6rem;
+  margin: 0 0 0 auto;
+  cursor: pointer;
+}
+
+#metricsView .bondLengths .showAll:hover {
+  border-color: var(--m-accent);
+}
+
+#metricsView .bondLengths .legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 4px;
+}
+
+#metricsView .bondLengths .legend .chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  color: #333333;
+  background: var(--m-bg);
+  border: 1px solid var(--m-border);
+  border-radius: 6px;
+  padding: 0.2rem 0.5rem;
+  margin: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+#metricsView .bondLengths .legend .chip .sw {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--c);
+  flex: none;
+}
+
+#metricsView .bondLengths .legend .chip .el {
+  font-weight: 600;
+  min-width: 1.6em;
+}
+
+#metricsView .bondLengths .legend .chip .n {
+  margin-left: auto;
+  color: var(--m-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#metricsView .bondLengths .legend .chip:hover {
+  border-color: var(--m-accent);
+}
+
+#metricsView .bondLengths .legend .chip.on {
+  border-color: var(--m-accent);
+  background: #e8f0f9;
+  box-shadow: 0 0 0 1px var(--m-accent);
+}
+
+#metricsView .bondLengths .legend.picking .chip:not(.on) {
+  opacity: 0.5;
+}
+
+#metricsView .bondLengths .info {
+  font-size: 0.85rem;
+  color: var(--m-muted);
+  margin-top: 0.4rem;
 }
 
 #metricsExplorer {

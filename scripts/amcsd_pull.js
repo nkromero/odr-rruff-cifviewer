@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Pulls what scripts/net_charge.mjs needs from the ODR API into a folder:
 //  - amcsd/page-NNNN.json: every AMCSD record, 100 per dataset search, keeping only its id,
-//    name, last update, Chemistry, AMC File Contents and its IMA mineral's Valence Formula;
+//    record UUID (for scripts/distance_upload.js), name, last update, Chemistry, AMC File Contents and its IMA mineral's Valence Formula;
 //  - elements.json: the FormulaCalcElements records, the element table the mineral calc
 //    loads over its bundled one.
 //
@@ -88,6 +88,7 @@ function keep(record) {
   const ima = (record.records || []).find(c => c.database_uuid === IMA_DB && field(c, 'Valence Formula'));
   return {
     id: field(record, 'database_code_amcsd') || record.record_name,
+    uuid: record.record_uuid || record.unique_id || '',
     name: field(record, 'Mineral') || '',
     updated: (record._record_metadata || {})._update_date || '',
     chemistry: field(record, 'Chemistry') || '',

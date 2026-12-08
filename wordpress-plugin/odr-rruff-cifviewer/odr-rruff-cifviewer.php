@@ -2,7 +2,7 @@
 /**
  * Plugin Name: ODR RRUFF CIF Viewer
  * Description: Reads a CIF and creates the AMC header
- * Version: 1.5.2
+ * Version: 1.5.3
  * Author: Nathan
  */
 
@@ -10,7 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'CIF_VIEWER_VERSION', '1.5.2' );
+define( 'CIF_VIEWER_VERSION', '1.5.3' );
 define( 'CIF_VIEWER_URL', plugin_dir_url( __FILE__ ) );
 define( 'CIF_VIEWER_TOKEN_URL', 'https://www.rruff.net/odr_rruff/api/v4/token' );
 define( 'CIF_VIEWER_RECORD_URL', 'https://www.rruff.net/odr_rruff/api/v4/dataset/record/' );
@@ -773,7 +773,8 @@ function cif_viewer_register_assets() {
 	wp_register_script( 'cif-viewer-amc2cif-ui', CIF_VIEWER_URL . 'assets/amc2cif-ui.js', array( 'cif-viewer-app', 'cif-viewer-amc2cif' ), cif_viewer_asset_version( 'assets/amc2cif-ui.js' ), true );
 	wp_register_script( 'cif-viewer-table2amc', CIF_VIEWER_URL . 'assets/table2amc.js', array( 'cif-viewer-app', 'cif-viewer-amc2cif' ), cif_viewer_asset_version( 'assets/table2amc.js' ), true );
 	wp_register_style( 'cif-viewer-metrics', CIF_VIEWER_URL . 'assets/metrics.css', array( 'cif-viewer-style' ), cif_viewer_asset_version( 'assets/metrics.css' ) );
-	wp_register_script( 'cif-viewer-metrics', CIF_VIEWER_URL . 'assets/metrics-page.js', array( 'cif-viewer-app' ), cif_viewer_asset_version( 'assets/metrics-page.js' ), true );
+	wp_register_script( 'cif-viewer-bond-lengths', CIF_VIEWER_URL . 'assets/bond-lengths.js', array(), cif_viewer_asset_version( 'assets/bond-lengths.js' ), true );
+	wp_register_script( 'cif-viewer-metrics', CIF_VIEWER_URL . 'assets/metrics-page.js', array( 'cif-viewer-app', 'cif-viewer-bond-lengths' ), cif_viewer_asset_version( 'assets/metrics-page.js' ), true );
 	wp_register_style( 'cif-viewer-symmetry-page', CIF_VIEWER_URL . 'assets/symmetry.css', array( 'cif-viewer-style' ), cif_viewer_asset_version( 'assets/symmetry.css' ) );
 	wp_register_script( 'cif-viewer-symmetry-page', CIF_VIEWER_URL . 'assets/symmetry-page.js', array( 'cif-viewer-cif' ), cif_viewer_asset_version( 'assets/symmetry-page.js' ), true );
 }
@@ -802,6 +803,8 @@ function cif_viewer_shortcode() {
 		'metricsUrl'     => CIF_VIEWER_URL . 'data/metrics.json',
 		// The net charges for the metrics view's Charge balance tab (scripts/net_charge.mjs), committed.
 		'netChargeUrl'   => CIF_VIEWER_URL . 'data/net_charge.json',
+		// The distance histograms for its Bond lengths tab (scripts/distance_histograms.js), committed.
+		'bondLengthsUrl' => CIF_VIEWER_URL . 'data/bond_lengths.json',
 	);
 	wp_localize_script( 'cif-viewer-app', 'odrRruffCifViewer', $config );
 
