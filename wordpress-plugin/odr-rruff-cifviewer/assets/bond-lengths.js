@@ -26,7 +26,19 @@ const OTHER = '#a0a0a0';
 const colorOf = rank => (rank < COLORS.length ? COLORS[rank] : EXTRA[(rank - COLORS.length) % EXTRA.length]);
 // Kept between renders, so going to another tab and back keeps what was picked.
 // step: the bin width in the data's 0.01 A bins; custom: whether it came from the Custom box.
-const state = { ima: false, step: 2, custom: false, log: false, from: 0, to: 4, picked: new Set() };
+// The Explore table's: bar (the bar clicked, { lo, hi } in A), filter, search, sort and page.
+const state = {
+  ima: false, step: 2, custom: false, log: false, from: 0, to: 4, picked: new Set(),
+  bar: null, filter: 'chart', search: '', sort: { key: 'code', dir: 1 }, page: 0,
+};
+// The atom pairs behind every bar (data/bond_lengths_pairs.json, from scripts/distance_histograms.js
+// --pairs; the plugin passes odrRruffCifViewer.bondLengthsPairsUrl), fetched the first time the
+// tab is opened, for its Explore table.
+let pairsData = null, pairsLoading = null;
+const pairsPromise = () => (pairsLoading ||= fetch((window.odrRruffCifViewer || {}).bondLengthsPairsUrl || 'wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths_pairs.json')
+  .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
+  .then(d => { pairsData = d; })
+  .catch(err => { pairsLoading = null; throw err; }));
 
 function niceTicks(max) {
   const raw = max / 4, mag = 10 ** Math.floor(Math.log10(raw));
@@ -45,6 +57,7 @@ function render(box, data) {
       <label class="custom">Custom <input type="number" class="customBin" min="0.01" max="4" step="0.01" placeholder="0.03"> Å</label>
       Count scale <span class="seg scales"></span>
       <label>From <input type="number" class="from" step="0.1" min="0" max="4"> to <input type="number" class="to" step="0.1" min="0" max="4"> Å</label>
+      <button type="button" class="zoomOut" hidden>Zoom out</button>
     </div>
     <svg viewBox="0 0 1000 320" role="img" aria-label="Histogram of distances from ${ELEMENT}"></svg>
     <div class="neighbours">
@@ -105,10 +118,11 @@ function render(box, data) {
   const resetRange = () => { state.from = 0; state.to = data.max; q('.from').value = 0; q('.to').value = data.max; };
   q('.showAll').addEventListener('click', () => { state.picked.clear(); resetRange(); fillNeighbours(); draw(); });
 
-  // Dragging across the chart zooms in on those distances (as From/To); a double-click goes back
-  // to the whole 0-4 A. view is where draw() last put the axis.
+  // Dragging across the chart zooms in on those distances (as From/To), and Zoom out goes back to
+  // the whole 0-4 A. A drag starts once the pointer has moved a few pixels, so a plain click
+  // lists the bar under it instead. view is where draw() last put the axis and bars.
   const svg = q('svg');
-  let view = null, drag = null;
+  let view = null, drag = null, dragged = false;
   const xOf = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()).x; };
   const clampX = x => Math.min(view.L + view.pw, Math.max(view.L, x));
   const distAt = x => view.from + ((clampX(x) - view.L) / view.pw) * (view.to - view.from);
@@ -117,34 +131,186 @@ function render(box, data) {
     q('.from').value = from; q('.to').value = to;
     draw();
   };
-  svg.addEventListener('pointerdown', e => {
-    if (e.button || !view) return;
-    const x = clampX(xOf(e));
-    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-    rect.setAttribute('class', 'zoomSel');
-    rect.setAttribute('y', view.T);
-    rect.setAttribute('height', view.ph);
-    svg.appendChild(rect);
-    drag = { x0: x, rect };
-    svg.setPointerCapture(e.pointerId);
-    e.preventDefault();
-  });
+  q('.zoomOut').addEventListener('click', () => setRange(0, data.max));
+  svg.addEventListener('pointerdown', e => { if (!e.button && view) drag = { x0: clampX(xOf(e)), id: e.pointerId, rect: null }; });
   svg.addEventListener('pointermove', e => {
     if (!drag) return;
     const x = clampX(xOf(e));
+    if (!drag.rect) {
+      if (Math.abs(x - drag.x0) < 5) return;
+      drag.rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      drag.rect.setAttribute('class', 'zoomSel');
+      drag.rect.setAttribute('y', view.T);
+      drag.rect.setAttribute('height', view.ph);
+      svg.appendChild(drag.rect);
+      svg.setPointerCapture(drag.id);
+    }
     drag.rect.setAttribute('x', Math.min(x, drag.x0));
     drag.rect.setAttribute('width', Math.abs(x - drag.x0));
   });
-  svg.addEventListener('pointerup', e => {
+  const endDrag = e => {
     if (!drag) return;
-    const x = clampX(xOf(e)), { x0, rect } = drag;
+    const { x0, rect } = drag;
     drag = null;
+    if (!rect) return;
     rect.remove();
-    if (Math.abs(x - x0) < 5) return;
+    dragged = true;
+    setTimeout(() => { dragged = false; });
+    if (e.type !== 'pointerup') return;
+    const x = clampX(xOf(e));
     const a = distAt(Math.min(x, x0)), b = distAt(Math.max(x, x0));
     setRange(Math.floor(a * 100) / 100, Math.ceil(b * 100) / 100);
+  };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+  svg.addEventListener('click', e => {
+    if (dragged || !view) return;
+    const x = xOf(e);
+    if (x < view.L || x > view.L + view.pw) return;
+    const i = Math.min(view.nBins - 1, Math.floor((x - view.L) / view.slot));
+    const lo = view.from + i * view.width;
+    state.bar = { lo, hi: Math.min(view.to, lo + view.width) };
+    state.filter = 'bar';
+    state.page = 0;
+    draw();
+    ex.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
-  svg.addEventListener('dblclick', () => setRange(0, data.max));
+
+  // --- Explore the data: every atom pair on the chart (its neighbours, From/To and the IMA box),
+  // in a table like the other tabs' (a search, a filter, sortable columns, 100 a page, CSV), from
+  // data/bond_lengths_pairs.json. Clicking a bar filters it to that bar; Bonded / Not bonded go by
+  // the element's bonding radius. A record opens in the AMCSD Toolkit. ---
+  const radius = (data.radii || {})[ELEMENT];
+  box.parentElement.querySelectorAll('.bondExplorer').forEach(el => el.remove());
+  const ex = document.createElement('div');
+  ex.className = 'bondExplorer';
+  ex.innerHTML = `<h2>Explore the data</h2>
+    <div class="exControls">
+      <input type="search" class="exSearch" placeholder="Search record, mineral, atom pair">
+      <select class="exFilter"></select>
+      <button type="button" class="exShowAll">Show all</button>
+      <button type="button" class="exCsv">Download CSV</button>
+    </div>
+    <p class="exCount"></p>
+    <div class="exTableWrap"><table class="exTable"><thead></thead><tbody></tbody></table></div>
+    <div class="exPager"><button type="button" class="exPrev">Previous</button><span class="exPage"></span><button type="button" class="exNext">Next</button></div>`;
+  box.after(ex);
+  const e$ = sel => ex.querySelector(sel);
+  e$('.exSearch').value = state.search;
+  e$('.exSearch').addEventListener('input', () => { state.search = e$('.exSearch').value; state.page = 0; updateExplorer(); });
+  e$('.exFilter').addEventListener('change', () => {
+    state.filter = e$('.exFilter').value;
+    if (state.filter !== 'bar') state.bar = null;
+    state.page = 0;
+    draw();
+  });
+  e$('.exShowAll').addEventListener('click', () => {
+    state.search = ''; e$('.exSearch').value = '';
+    state.filter = 'chart'; state.bar = null; state.page = 0;
+    draw();
+  });
+  e$('.exCsv').addEventListener('click', downloadRows);  e$('.exPrev').addEventListener('click', () => { state.page--; updateExplorer(); });
+  e$('.exNext').addEventListener('click', () => { state.page++; updateExplorer(); });
+  e$('thead').addEventListener('click', e => {
+    const th = e.target.closest('th[data-sort]');
+    if (!th) return;
+    state.sort = { key: th.dataset.sort, dir: state.sort.key === th.dataset.sort ? -state.sort.dir : 1 };
+    state.page = 0;
+    updateExplorer();
+  });
+
+  // Every atom pair from the element, flattened once from the file.
+  const allRows = () => {
+    if (pairsData.rows && pairsData.rows[ELEMENT]) return pairsData.rows[ELEMENT];
+    const rows = [];
+    for (const [nb, bins] of Object.entries(pairsData.pairs[ELEMENT] || {})) {
+      for (const [k, list] of Object.entries(bins)) {
+        for (let j = 0; j < list.length; j += 5) {
+          const [code, mineral, uuid, ima] = pairsData.records[list[j]];
+          const d = list[j + 3];
+          rows.push({ code, mineral, uuid, ima, nb, k: Number(k), pair: `${list[j + 1]}–${list[j + 2]}`, d, n: list[j + 4], bonded: radius ? d <= radius : null });
+        }
+      }
+    }
+    (pairsData.rows ||= {})[ELEMENT] = rows;
+    return rows;
+  };
+
+  const collator = new Intl.Collator(undefined, { numeric: true });
+  const COLUMNS = [['code', 'Record'], ['mineral', 'Mineral'], ['pair', 'Atom pair'], ['nb', 'Neighbour'], ['d', 'Distance (Å)'], ['bonded', 'Bonded'], ['n', 'Times']];
+  const PAGE_SIZE = 100;
+  let shownRows = [], shownKey = '';
+  function updateExplorer() {
+    box.querySelectorAll('.lengthBin').forEach(g => g.classList.toggle('active', Boolean(state.bar) && Math.abs(Number(g.dataset.lo) - state.bar.lo) < 1e-9));
+    if (!state.bar && state.filter === 'bar') state.filter = 'chart';
+    const range = state.bar ? `${state.bar.lo.toFixed(2)}–${state.bar.hi.toFixed(2)} Å` : '';
+    const options = [['chart', 'Everything on the chart']];
+    if (radius) options.push(['bonded', `Bonded: within ${ELEMENT}'s bonding radius (${radius} Å)`], ['notBonded', `Not bonded: beyond ${radius} Å`]);
+    if (state.bar) options.push(['bar', `The bar clicked: ${range}`]);
+    const select = e$('.exFilter');
+    select.innerHTML = options.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
+    select.value = state.filter;
+    if (!pairsData) {
+      e$('.exCount').textContent = 'Loading the atom pairs…';
+      pairsPromise().then(() => { if (ex.isConnected) updateExplorer(); })
+        .catch(err => { e$('.exCount').textContent = `Couldn't load the atom pairs (${err.message}).`; });
+      return;
+    }
+    const step = pairsData.bin;
+    const key = JSON.stringify([view.from, view.to, view.neighbours, state.ima, state.filter, state.bar, state.search, state.sort]);
+    if (key !== shownKey) {
+      shownKey = key;
+      const nbs = new Set(view.neighbours);
+      const words = state.search.toLowerCase().split(/\s+/).filter(Boolean);
+      const [lo, hi] = state.filter === 'bar' ? [state.bar.lo, state.bar.hi] : [view.from, view.to];
+      shownRows = allRows().filter(r => {
+        const d0 = r.k * step;
+        if (!nbs.has(r.nb) || (state.ima && !r.ima) || d0 < lo - 1e-9 || d0 >= hi - 1e-9) return false;
+        if (state.filter === 'bonded' && !r.bonded) return false;
+        if (state.filter === 'notBonded' && r.bonded) return false;
+        if (words.length) {
+          const text = `${r.code} ${r.mineral} ${r.pair}`.toLowerCase();
+          if (!words.every(w => text.includes(w))) return false;
+        }
+        return true;
+      });
+      const { key: sk, dir } = state.sort;
+      const val = r => (sk === 'bonded' ? (r.bonded ? 1 : 0) : r[sk]);
+      // A Collator is much faster than localeCompare over a few hundred thousand rows; the codes
+      // are zero-padded, so they compare as plain strings.
+      const text = typeof (shownRows[0] || {})[sk] === 'string';
+      shownRows.sort((a, b) => (text ? collator.compare(a[sk], b[sk]) : val(a) - val(b)) * dir
+        || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) || a.d - b.d);
+    }
+    const rows = shownRows;
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    state.page = Math.min(Math.max(0, state.page), pages - 1);
+    const records = new Set(rows.map(r => r.code)).size;
+    const count = rows.reduce((s, r) => s + r.n, 0);
+    const label = select.selectedOptions[0] ? select.selectedOptions[0].textContent : '';
+    e$('.exCount').textContent = `${label}: ${count.toLocaleString()} distances, ${rows.length.toLocaleString()} atom pairs from ${records.toLocaleString()} records${state.ima ? ' (IMA minerals only)' : ''}`;
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const { key: sk, dir } = state.sort;
+    e$('thead').innerHTML = '<tr>' + COLUMNS.map(([k, label]) => `<th data-sort="${k}">${label}${k === sk ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr>';
+    const base = location.pathname;
+    e$('tbody').innerHTML = rows.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE).map(r => '<tr>'
+      + `<td>${r.uuid ? `<a href="${base}?UUID=${encodeURIComponent(r.uuid)}" target="_blank" rel="noopener" title="Open in the AMCSD Toolkit">${esc(r.code)}</a>` : esc(r.code)}</td>`
+      + `<td>${esc(r.mineral)}</td><td>${esc(r.pair)}</td><td>${esc(r.nb)}</td><td class="num">${r.d.toFixed(3)}</td>`
+      + `<td${r.bonded === false ? ' class="no"' : ''}>${r.bonded === null ? '' : r.bonded ? 'yes' : 'no'}</td><td class="num">${r.n}</td></tr>`).join('');
+    e$('.exPage').textContent = `Page ${state.page + 1} of ${pages.toLocaleString()}`;
+    e$('.exPrev').disabled = state.page === 0;
+    e$('.exNext').disabled = state.page >= pages - 1;
+  }
+  function downloadRows() {
+    const cell = v => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+    const lines = ['database_code_amcsd,Mineral,Atom pair,Neighbour,Distance,Bonded,Times',
+      ...shownRows.map(r => [r.code, r.mineral, r.pair, r.nb, r.d, r.bonded === null ? '' : r.bonded ? 'yes' : 'no', r.n].map(cell).join(','))];
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));
+    a.download = `${ELEMENT}_atom_pairs${state.filter === 'bar' ? `_${state.bar.lo.toFixed(2)}-${state.bar.hi.toFixed(2)}A` : state.filter === 'chart' ? '' : `_${state.filter}`}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
 
   // The list under the chart: every neighbour with its count. A click adds it to or takes it
   // out of what the chart shows; "Show all" clears the picks.
@@ -201,7 +367,7 @@ function render(box, data) {
     const [W, H] = chartSize(q('svg'), 320);
     const L = 56, R = 8, T = 10, B = 42, pw = W - L - R, ph = H - T - B;
     const slot = pw / nBins;
-    view = { L, pw, T, ph, from, to };
+    view = { L, pw, T, ph, from, to, slot, width, nBins, neighbours: series.flat() };
     const max = Math.max(1, ...sums);
     const y = state.log ? n => T + ph - (ph * Math.log10(n + 1)) / Math.log10(max + 1) : n => T + ph - (ph * n) / max;
     const ticks = state.log ? [1, 10, 100, 1000, 10000, 100000].filter(t => t <= max) : niceTicks(max);
@@ -213,10 +379,17 @@ function render(box, data) {
       parts.push(`<line class="grid" x1="${cx}" x2="${cx}" y1="${T + ph}" y2="${T + ph + 4}"/><text class="axis" x="${cx}" y="${T + ph + 18}" text-anchor="middle">${v.toFixed(1)}</text>`);
     }
     parts.push(`<text class="axis" x="${L + pw / 2}" y="${H - 4}" text-anchor="middle">distance from ${ELEMENT} (Å)</text>`);
+    // The element's bonding radius: neighbours further away aren't bonded.
+    const radius = (data.radii || {})[ELEMENT];
+    const radiusLine = () => {
+      if (!(radius >= from && radius <= to)) return '';
+      const rx = L + ((radius - from) / (to - from)) * pw;
+      return `<line class="radius" x1="${rx}" x2="${rx}" y1="${T}" y2="${T + ph}"/><text class="radiusLabel" x="${rx + 4}" y="${T + 12}">bonding radius ${radius} Å</text>`;
+    };
     for (let i = 0; i < nBins; i++) {
       const lo = from + i * width, hi = lo + width;
       const detail = series.length === 1 ? '' : names.map((nm, s) => (stacks[s][i] ? `\n${ELEMENT}–${nm}: ${stacks[s][i].toLocaleString()}` : '')).join('');
-      let g = `<g class="lengthBin"><title>${lo.toFixed(2)}–${hi.toFixed(2)} Å: ${sums[i].toLocaleString()}${detail}</title><rect class="hit" x="${L + i * slot}" y="${T}" width="${slot}" height="${ph}"/>`;
+      let g = `<g class="lengthBin" data-lo="${lo}"><title>${lo.toFixed(2)}–${hi.toFixed(2)} Å: ${sums[i].toLocaleString()}${detail}</title><rect class="hit" x="${L + i * slot}" y="${T}" width="${slot}" height="${ph}"/>`;
       // On a log scale each part's height is its share of the whole bar's.
       let base = T + ph;
       const top = sums[i] ? y(sums[i]) : T + ph;
@@ -228,9 +401,11 @@ function render(box, data) {
       });
       parts.push(g + '</g>');
     }
-    q('svg').innerHTML = parts.join('');
+    q('svg').innerHTML = parts.join('') + radiusLine();
     const total = sums.reduce((a, b) => a + b, 0);
-    q('.info').textContent = `${picked.length ? picked.map(nb => `${ELEMENT}–${nb}`).join(', ') : `${ELEMENT} to every neighbour`}: ${total.toLocaleString()} distances shown${k === 'ima' ? ', from records linked to an IMA mineral' : ''}. Drag across the chart to zoom in; double-click to zoom out.`;
+    q('.info').textContent = `${picked.length ? picked.map(nb => `${ELEMENT}–${nb}`).join(', ') : `${ELEMENT} to every neighbour`}: ${total.toLocaleString()} distances shown${k === 'ima' ? ', from records linked to an IMA mineral' : ''}. Click a bar to list its atom pairs below; drag across the chart to zoom in.`;
+    q('.zoomOut').hidden = from <= 0 && to >= data.max;
+    updateExplorer();
   }
 
   fillNeighbours();

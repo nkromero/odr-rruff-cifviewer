@@ -407,6 +407,117 @@
   opacity: 0.5;
 }
 
+/* A clicked bar stays dark; the dashed line is the element's bonding radius. */
+#metricsView .bondLengths .lengthBin.active .bar {
+  filter: brightness(0.6);
+}
+
+#metricsView .bondLengths .lengthBin {
+  cursor: pointer;
+}
+
+#metricsView .bondLengths .radius {
+  stroke: #c53030;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  pointer-events: none;
+}
+
+#metricsView .bondLengths .radiusLabel {
+  fill: #c53030;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* The Bond lengths tab's Explore the data: the same look as the other tabs' (#metricsExplorer). */
+#metricsView .bondExplorer {
+  margin-top: 1.5rem;
+}
+
+#metricsView .bondExplorer .exControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+#metricsView .bondExplorer .exControls button,
+#metricsView .bondExplorer .exPager button {
+  margin: 0;
+}
+
+#metricsView .bondExplorer .exSearch {
+  flex: 1 1 240px !important;
+  width: auto !important;
+  min-width: 0 !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0.35rem 0.5rem !important;
+  font-size: 0.9rem !important;
+}
+
+#metricsView .bondExplorer .exFilter {
+  flex: 0 1 auto !important;
+  width: auto !important;
+  max-width: 100% !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0.3rem 0.5rem !important;
+  font-size: 0.9rem !important;
+}
+
+#metricsView .bondExplorer .exTableWrap {
+  overflow: auto;
+  max-height: 70vh;
+  border: 1px solid var(--m-border);
+  border-radius: 8px;
+}
+
+#metricsView .bondExplorer .exTable {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+#metricsView .bondExplorer .exTable th,
+#metricsView .bondExplorer .exTable td {
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  border-bottom: 1px solid #eeeeee;
+  text-align: left;
+  white-space: nowrap;
+}
+
+#metricsView .bondExplorer .exTable td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#metricsView .bondExplorer .exTable td.no {
+  color: #b42318;
+}
+
+#metricsView .bondExplorer .exTable th {
+  position: sticky;
+  top: 0;
+  background: var(--m-panel-bg);
+  cursor: pointer;
+  user-select: none;
+}
+
+#metricsView .bondExplorer .exTable tbody tr:hover {
+  background: #f0f5fb;
+}
+
+#metricsView .bondExplorer .exPager {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.5rem;
+}
+
 #metricsView .bondLengths .info {
   font-size: 0.85rem;
   color: var(--m-muted);
