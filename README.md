@@ -129,7 +129,7 @@ distances from silicon (sites at least 90% Si) to every atom within 4 Å, from
 `wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json`, also committed.
 Click a neighbour under the chart to show only it. Its Explore the data table lists
 every atom pair on the chart (record, mineral, pair, distance, bonded or not; search,
-sort, 100 a page, CSV), from `data/bond_lengths_pairs.json`; clicking a bar filters it
+sort, 100 a page), from `data/bond_lengths_pairs.json`; clicking a bar filters it
 to that bar. Bonded means within the element's bonding radius (the dashed line), the
 RRUFF Atomic Parameters database's "Bonding radius", read from `elements.json` in the
 CSV folder (`amcsd_pull.js` writes it). To regenerate both files (no API calls; the

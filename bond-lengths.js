@@ -177,7 +177,7 @@ function render(box, data) {
   });
 
   // --- Explore the data: every atom pair on the chart (its neighbours, From/To and the IMA box),
-  // in a table like the other tabs' (a search, a filter, sortable columns, 100 a page, CSV), from
+  // in a table like the other tabs' (a search, a filter, sortable columns, 100 a page), from
   // data/bond_lengths_pairs.json. Clicking a bar filters it to that bar; Bonded / Not bonded go by
   // the element's bonding radius. A record opens in the AMCSD Toolkit. ---
   const radius = (data.radii || {})[ELEMENT];
@@ -189,7 +189,6 @@ function render(box, data) {
       <input type="search" class="exSearch" placeholder="Search record, mineral, atom pair">
       <select class="exFilter"></select>
       <button type="button" class="exShowAll">Show all</button>
-      <button type="button" class="exCsv">Download CSV</button>
     </div>
     <p class="exCount"></p>
     <div class="exTableWrap"><table class="exTable"><thead></thead><tbody></tbody></table></div>
@@ -209,7 +208,7 @@ function render(box, data) {
     state.filter = 'chart'; state.bar = null; state.page = 0;
     draw();
   });
-  e$('.exCsv').addEventListener('click', downloadRows);  e$('.exPrev').addEventListener('click', () => { state.page--; updateExplorer(); });
+  e$('.exPrev').addEventListener('click', () => { state.page--; updateExplorer(); });
   e$('.exNext').addEventListener('click', () => { state.page++; updateExplorer(); });
   e$('thead').addEventListener('click', e => {
     const th = e.target.closest('th[data-sort]');
@@ -300,16 +299,6 @@ function render(box, data) {
     e$('.exPage').textContent = `Page ${state.page + 1} of ${pages.toLocaleString()}`;
     e$('.exPrev').disabled = state.page === 0;
     e$('.exNext').disabled = state.page >= pages - 1;
-  }
-  function downloadRows() {
-    const cell = v => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
-    const lines = ['database_code_amcsd,Mineral,Atom pair,Neighbour,Distance,Bonded,Times',
-      ...shownRows.map(r => [r.code, r.mineral, r.pair, r.nb, r.d, r.bonded === null ? '' : r.bonded ? 'yes' : 'no', r.n].map(cell).join(','))];
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));
-    a.download = `${ELEMENT}_atom_pairs${state.filter === 'bar' ? `_${state.bar.lo.toFixed(2)}-${state.bar.hi.toFixed(2)}A` : state.filter === 'chart' ? '' : `_${state.filter}`}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
   }
 
   // The list under the chart: every neighbour with its count. A click adds it to or takes it
