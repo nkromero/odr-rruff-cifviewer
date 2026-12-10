@@ -1,11 +1,11 @@
-// The metrics view's Bond lengths tab: a histogram of the distances from silicon to every atom
-// within 4 A across AMCSD, from data/bond_lengths.json (scripts/distance_histograms.js, from the
-// CSV scripts/distance_upload.js --csv writes). Only sites at least 90% Si are counted, and each
-// pair is counted from both ends. The neighbours are listed under the chart: a click shows only
-// those picked. Only Si for now; the file can hold other elements too.
+// The metrics view's Bond lengths tab: a histogram of the distances from an element (picked in
+// the periodic table above it, Si to start) to every atom within 4 A across AMCSD, from
+// data/bond_lengths.json (scripts/distance_histograms.js, from the CSV scripts/distance_upload.js
+// --csv writes). Only sites at least 90% that element are counted, and each pair is counted from
+// both ends. The neighbours are listed under the chart: a click shows only those picked.
 //
-// metrics-page.js calls BondLengths.render(box, data) with the tab's box and the loaded file; it
-// returns the chart's redraw.
+// metrics-page.js calls BondLengths.render(box, data, afterBuild) with the tab's box and the
+// loaded file; it returns the chart's redraw.
 
 // Both metrics charts (this one and the charge histogram) are drawn at their real size in
 // pixels, so their text keeps its size: as wide as the box and `height` tall, or filling the
@@ -17,7 +17,16 @@ const chartSize = (svg, height) => {
   return [W, H];
 };
 const BondLengths = (() => {
-const ELEMENT = 'Si';
+// The element shown; a pick in the periodic table changes it.
+let ELEMENT = 'Si';
+// The periodic table's layout, row by row (* and ** mark where the lanthanides and actinides go;
+// D, deuterium, has its own sites in AMCSD, so it sits beside H).
+const LAYOUT = [
+  'H,D,,,,,,,,,,,,,,,,He', 'Li,Be,,,,,,,,,,,B,C,N,O,F,Ne', 'Na,Mg,,,,,,,,,,,Al,Si,P,S,Cl,Ar',
+  'K,Ca,Sc,Ti,V,Cr,Mn,Fe,Co,Ni,Cu,Zn,Ga,Ge,As,Se,Br,Kr', 'Rb,Sr,Y,Zr,Nb,Mo,Tc,Ru,Rh,Pd,Ag,Cd,In,Sn,Sb,Te,I,Xe',
+  'Cs,Ba,*,Hf,Ta,W,Re,Os,Ir,Pt,Au,Hg,Tl,Pb,Bi,Po,At,Rn', 'Fr,Ra,**,Rf,Db,Sg,Bh,Hs,Mt,Ds,Rg,Cn,Nh,Fl,Mc,Lv,Ts,Og',
+  ',,,,,,,,,,,,,,,,,', ',,La,Ce,Pr,Nd,Pm,Sm,Eu,Gd,Tb,Dy,Ho,Er,Tm,Yb,Lu,', ',,Ac,Th,Pa,U,Np,Pu,Am,Cm,Bk,Cf,Es,Fm,Md,No,Lr,',
+];
 // Each neighbour keeps one colour, by how common it is: the most common in the page's blue, the
 // next six in colours that stay apart from it, the rest from EXTRA (grey when lumped as "other").
 const COLORS = ['#2b6cb0', '#e08a3c', '#3a9d6e', '#c4526a', '#8a6cc4', '#9a8a3a', '#4aa3b8'];
@@ -31,14 +40,29 @@ const state = {
   ima: false, step: 2, custom: false, log: false, from: 0, to: 4, picked: new Set(),
   bar: null, filter: 'chart', search: '', sort: { key: 'code', dir: 1 }, page: 0,
 };
-// The atom pairs behind every bar (data/bond_lengths_pairs.json, from scripts/distance_histograms.js
-// --pairs; the plugin passes odrRruffCifViewer.bondLengthsPairsUrl), fetched the first time the
-// tab is opened, for its Explore table.
-let pairsData = null, pairsLoading = null;
-const pairsPromise = () => (pairsLoading ||= fetch((window.odrRruffCifViewer || {}).bondLengthsPairsUrl || 'wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths_pairs.json')
-  .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
-  .then(d => { pairsData = d; })
-  .catch(err => { pairsLoading = null; throw err; }));
+// Each element's atom pairs, for the Explore table: data/bond_pairs/<element>.json.gz (from
+// scripts/distance_histograms.js --pairs; the plugin passes odrRruffCifViewer.bondPairsUrl, the
+// folder), fetched when the element is first shown and kept. They're gzipped; a server that
+// sends them already unzipped (Content-Encoding: gzip) works too.
+const pairCache = new Map();
+function loadPairs(el) {
+  if (pairCache.has(el)) return pairCache.get(el).promise;
+  const base = (window.odrRruffCifViewer || {}).bondPairsUrl || 'wordpress-plugin/odr-rruff-cifviewer/data/bond_pairs/';
+  const entry = { data: null };
+  entry.promise = fetch(`${base}${encodeURIComponent(el)}.json.gz`)
+    .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.arrayBuffer(); })
+    .then(buf => {
+      const bytes = new Uint8Array(buf);
+      if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
+      return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    })
+    .then(text => { entry.data = JSON.parse(text); })
+    .catch(err => { pairCache.delete(el); throw err; });
+  pairCache.set(el, entry);
+  return entry.promise;
+}
+// The draw of the box shown, so a redraw (on a resize) always reaches the current element's.
+let currentDraw = null;
 
 function niceTicks(max) {
   const raw = max / 4, mag = 10 ** Math.floor(Math.log10(raw));
@@ -48,7 +72,9 @@ function niceTicks(max) {
   return out;
 }
 
-function render(box, data) {
+// afterBuild: called after each build of the box (metrics-page.js adds its Enlarge button).
+function render(box, data, afterBuild) {
+  if (!data.counts[ELEMENT]) ELEMENT = data.counts.Si ? 'Si' : Object.keys(data.counts)[0];
   const counts = data.counts[ELEMENT] || {};
   box.innerHTML = `
     <div class="chartControls">
@@ -66,6 +92,43 @@ function render(box, data) {
     </div>
     <div class="info"></div>`;
   const q = sel => box.querySelector(sel);
+
+  // The periodic table, in its own box above the chart's: elements with distances are buttons (the
+  // one shown marked), the rest greyed out. A pick shows that element from the start: all
+  // neighbours, 0-4 A, the whole table.
+  box.parentElement.querySelectorAll('.ptableBox').forEach(el => el.remove());
+  const ptBox = document.createElement('div');
+  ptBox.className = 'ptableBox';
+  ptBox.innerHTML = '<div class="ptable" role="group" aria-label="Pick an element"></div>';
+  box.before(ptBox);
+  const pt = ptBox.querySelector('.ptable');
+  for (const row of LAYOUT) for (const sym of row.split(',')) {
+    if (!sym || sym.startsWith('*')) {
+      const gap = document.createElement('div');
+      gap.className = 'gap';
+      gap.textContent = sym;
+      pt.appendChild(gap);
+      continue;
+    }
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pel' + (sym === ELEMENT ? ' on' : '');
+    b.textContent = sym;
+    b.disabled = !data.counts[sym];
+    if (data.counts[sym]) {
+      const n = Object.values(data.counts[sym]).reduce((s, p) => s + p.all.reduce((a, [, v]) => a + v, 0), 0);
+      b.title = `${sym}: ${n.toLocaleString()} distances${data.radii && data.radii[sym] ? `, bonding radius ${data.radii[sym]} Å` : ''}`;
+    } else b.title = `${sym}: no sites at least 90% ${sym}`;
+    b.addEventListener('click', () => {
+      if (sym === ELEMENT) return;
+      ELEMENT = sym;
+      Object.assign(state, { from: 0, to: data.max, bar: null, filter: 'chart', search: '', page: 0 });
+      state.picked.clear();
+      render(box, data, afterBuild);
+    });
+    pt.appendChild(b);
+  }
+
   const key = () => (state.ima ? 'ima' : 'all');
   q('.ima').checked = state.ima;
   q('.from').value = state.from;
@@ -220,9 +283,10 @@ function render(box, data) {
 
   // Every atom pair from the element, flattened once from the file.
   const allRows = () => {
-    if (pairsData.rows && pairsData.rows[ELEMENT]) return pairsData.rows[ELEMENT];
+    const pairsData = pairCache.get(ELEMENT).data;
+    if (pairsData.rows) return pairsData.rows;
     const rows = [];
-    for (const [nb, bins] of Object.entries(pairsData.pairs[ELEMENT] || {})) {
+    for (const [nb, bins] of Object.entries(pairsData.pairs || {})) {
       for (const [k, list] of Object.entries(bins)) {
         for (let j = 0; j < list.length; j += 5) {
           const [code, mineral, uuid, ima] = pairsData.records[list[j]];
@@ -231,7 +295,9 @@ function render(box, data) {
         }
       }
     }
-    (pairsData.rows ||= {})[ELEMENT] = rows;
+    // In record order (then distance) once, so the table's first order needs no sort.
+    rows.sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) || a.d - b.d);
+    pairsData.rows = rows;
     return rows;
   };
 
@@ -249,10 +315,12 @@ function render(box, data) {
     const select = e$('.exFilter');
     select.innerHTML = options.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
     select.value = state.filter;
+    const el = ELEMENT, pairsData = pairCache.has(el) ? pairCache.get(el).data : null;
     if (!pairsData) {
-      e$('.exCount').textContent = 'Loading the atom pairs…';
-      pairsPromise().then(() => { if (ex.isConnected) updateExplorer(); })
-        .catch(err => { e$('.exCount').textContent = `Couldn't load the atom pairs (${err.message}).`; });
+      e$('.exCount').textContent = `Loading the ${el} atom pairs…`;
+      e$('tbody').innerHTML = '';
+      loadPairs(el).then(() => { if (ex.isConnected && ELEMENT === el) updateExplorer(); })
+        .catch(err => { if (ELEMENT === el) e$('.exCount').textContent = `Couldn't load the ${el} atom pairs (${err.message}).`; });
       return;
     }
     const step = pairsData.bin;
@@ -278,7 +346,7 @@ function render(box, data) {
       // A Collator is much faster than localeCompare over a few hundred thousand rows; the codes
       // are zero-padded, so they compare as plain strings.
       const text = typeof (shownRows[0] || {})[sk] === 'string';
-      shownRows.sort((a, b) => (text ? collator.compare(a[sk], b[sk]) : val(a) - val(b)) * dir
+      if (sk === 'code') { if (dir < 0) shownRows.reverse(); } else shownRows.sort((a, b) => (text ? collator.compare(a[sk], b[sk]) : val(a) - val(b)) * dir
         || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) || a.d - b.d);
     }
     const rows = shownRows;
@@ -398,9 +466,11 @@ function render(box, data) {
   }
 
   fillNeighbours();
+  currentDraw = draw;
+  if (afterBuild) afterBuild();
   draw();
-  return draw;
+  return () => currentDraw && currentDraw();
 }
 
-return { ELEMENT, render };
+return { render, get element() { return ELEMENT; } };
 })();

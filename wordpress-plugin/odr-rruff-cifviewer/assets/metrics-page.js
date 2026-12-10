@@ -406,7 +406,7 @@ function renderSummary() {
 // first time the tab is opened.
 let bondLengths = null;
 function renderBondLengths(box) {
-  const show = data => addEnlarge(box, BondLengths.render(box, data));
+  const show = data => addEnlarge(box, BondLengths.render(box, data, () => addEnlargeButton(box)));
   if (bondLengths) { show(bondLengths); return; }
   box.textContent = 'Loading…';
   const config = window.odrRruffCifViewer || {};
@@ -420,20 +420,31 @@ function renderBondLengths(box) {
 // and anything under it) over the whole window, and Close (or Escape) puts it back. The chart is
 // redrawn whenever its size changes, so it always fills its space.
 function addEnlarge(box, redraw) {
-  const svg = box.querySelector('svg');
   let drawn = '';
+  // The chart is looked up each time: the Bond lengths box rebuilds it when another element is picked.
   new ResizeObserver(() => requestAnimationFrame(() => {
+    const svg = box.querySelector('svg');
+    if (!svg) return;
     const size = `${svg.clientWidth}x${box.classList.contains('big') ? svg.clientHeight : ''}`;
     if (size !== drawn && svg.clientWidth) { drawn = size; redraw(); }
   })).observe(box);
+  box.addEventListener('keydown', e => { if (e.key === 'Escape' && box.classList.contains('big')) setBig(box, false); });
+  addEnlargeButton(box);
+}
+const setBig = (box, big) => {
+  box.classList.toggle('big', big);
+  const button = box.querySelector('.enlarge');
+  if (button) button.textContent = big ? 'Close ✕' : 'Enlarge ⤢';
+};
+// The button itself, at the end of the chart's controls (again after a rebuild of them).
+function addEnlargeButton(box) {
+  if (box.querySelector('.enlarge')) return;
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'enlarge';
-  const set = big => { box.classList.toggle('big', big); button.textContent = big ? 'Close ✕' : 'Enlarge ⤢'; };
-  set(false);
-  button.addEventListener('click', () => set(!box.classList.contains('big')));
-  box.addEventListener('keydown', e => { if (e.key === 'Escape' && box.classList.contains('big')) set(false); });
+  button.addEventListener('click', () => setBig(box, !box.classList.contains('big')));
   box.querySelector('.chartControls').appendChild(button);
+  setBig(box, box.classList.contains('big'));
 }
 
 // The structures with no charge, each with why, shown in full under the Charge balance

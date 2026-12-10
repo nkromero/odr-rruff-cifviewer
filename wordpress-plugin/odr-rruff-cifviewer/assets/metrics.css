@@ -407,6 +407,61 @@
   opacity: 0.5;
 }
 
+/* The periodic table, in its own box above the Bond lengths chart's: elements with distances are
+   buttons, the one shown filled in. */
+#metricsView .ptableBox {
+  background: var(--m-bg);
+  border: 1px solid var(--m-border);
+  border-radius: 10px;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.75rem;
+}
+
+#metricsView .ptableBox .ptable {
+  display: grid;
+  grid-template-columns: repeat(18, minmax(0, 1fr));
+  gap: 3px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+#metricsView .ptableBox .ptable .pel {
+  height: 30px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: 0.8rem;
+  color: #222222;
+  background: var(--m-bg);
+  border: 1px solid var(--m-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#metricsView .ptableBox .ptable .pel:disabled {
+  color: #cccccc;
+  border-color: #eeeeee;
+  cursor: default;
+}
+
+#metricsView .ptableBox .ptable .pel.on {
+  background: var(--m-accent);
+  border-color: var(--m-accent);
+  color: #ffffff;
+}
+
+#metricsView .ptableBox .ptable .pel:not(:disabled):not(.on):hover {
+  border-color: var(--m-accent);
+}
+
+#metricsView .ptableBox .ptable .gap {
+  font-size: 0.75rem;
+  color: #999999;
+  text-align: center;
+  line-height: 30px;
+}
+
 /* A clicked bar stays dark; the dashed line is the element's bonding radius. */
 #metricsView .bondLengths .lengthBin.active .bar {
   filter: brightness(0.6);
