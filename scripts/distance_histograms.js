@@ -7,21 +7,23 @@
 //
 //   node scripts/distance_histograms.js csvDir out.json [--min-occ 0.9] [--elements Si,Al]
 //
-// --elements keeps only those elements' counts (the page shows Si for now):
-//   node scripts/distance_histograms.js csvDir wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json --elements Si
+// --elements keeps only those elements' counts:
+//   node scripts/distance_histograms.js csvDir wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json --elements Si,Al
 //
 // csvDir holds distances.csv and records.csv, and elements.json for the bonding radii. out.json is
 //   { generated, bin, max, minOcc, radii: { "Si": 2.2, ... }, records: { all, ima }, counts: { "Si": { "O": { all: [[bin, n], ...], ima: [...] } } } }
 // each list holding only the bins with a count.
 //
-// --pairs pairs.json also writes every distance counted, so the page can list what makes up a
-// bar (fetched the first time a bar is clicked):
-//   { bin, records: [[code, mineral, record UUID, 1 if IMA else 0], ...],
-//     pairs: { "Si": { "O": { "<bin>": [record index, atom, neighbour, distance, times, record index, ...] } } } }
+// --pairs pairsDir also writes every distance counted, one gzipped file per element
+// (pairsDir/Si.json.gz; ~21 MB in all, O alone 11 MB), for the page's Explore table (fetched when
+// that element is picked):
+//   { element, bin, records: [[code, mineral, record UUID, 1 if IMA else 0], ...],
+//     pairs: { "O": { "<bin>": [record index, atom, neighbour, distance, times, record index, ...] } } }
 // (times: how often that atom pair at that distance is counted, once per copy of the neighbour).
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+const zlib = require('zlib');
 
 const BIN = 0.01;
 const MAX = 4;
@@ -30,8 +32,9 @@ const option = name => { const k = process.argv.indexOf(name); return k === -1 ?
 const MIN_OCC = option('--min-occ') === undefined ? 0.9 : Number(option('--min-occ'));
 const ELEMENTS = option('--elements') ? new Set(option('--elements').split(',').map(s => s.trim())) : null;
 const PAIRS = option('--pairs');
+if (PAIRS) fs.mkdirSync(PAIRS, { recursive: true });
 if (!dir || !out || !(MIN_OCC > 0 && MIN_OCC <= 1)) {
-  console.error('Usage: node scripts/distance_histograms.js csvDir out.json [--min-occ 0.9] [--elements Si,Al] [--pairs pairs.json]');
+  console.error('Usage: node scripts/distance_histograms.js csvDir out.json [--min-occ 0.9] [--elements Si,Al] [--pairs pairsDir]');
   process.exit(1);
 }
 
@@ -61,8 +64,9 @@ function cells(line) {
     if (imaName) ima.add(id);
     info.set(id, [id, name || '', uuid || '', imaName ? 1 : 0]);
   }
-  // For --pairs: each record's index in its list, and every distance under element, neighbour, bin.
-  const recordIndex = new Map(), pairRecords = [], pairs = {};
+  // For --pairs, per element: each record's index in its list, the list, and every distance
+  // under neighbour and bin.
+  const pairFiles = {};
 
   const bins = Math.round(MAX / BIN);
   const counts = {};
@@ -80,9 +84,10 @@ function cells(line) {
     pair.all[k]++;
     seen.all.add(c[0]);
     if (PAIRS) {
-      if (!recordIndex.has(c[0])) { recordIndex.set(c[0], pairRecords.length); pairRecords.push(info.get(c[0]) || [c[0], '', '', 0]); }
-      const list = (((pairs[c[3]] ||= {})[c[6]] ||= {})[k] ||= new Map());
-      const key = `${recordIndex.get(c[0])}|${c[2]}|${c[5]}|${c[8]}`;
+      const file = (pairFiles[c[3]] ||= { index: new Map(), records: [], pairs: {} });
+      if (!file.index.has(c[0])) { file.index.set(c[0], file.records.length); file.records.push(info.get(c[0]) || [c[0], '', '', 0]); }
+      const list = ((file.pairs[c[6]] ||= {})[k] ||= new Map());
+      const key = `${file.index.get(c[0])}|${c[2]}|${c[5]}|${c[8]}`;
       list.set(key, (list.get(key) || 0) + 1);
     }
     if (ima.has(c[0])) { pair.ima[k]++; seen.ima.add(c[0]); }
@@ -113,11 +118,15 @@ function cells(line) {
       const [r, atom, nb, d] = key.split('|');
       return [Number(r), atom, nb, Number(d), times];
     });
-    for (const byNeighbour of Object.values(pairs)) for (const byBin of Object.values(byNeighbour)) {
-      for (const k of Object.keys(byBin)) byBin[k] = flat(byBin[k]);
+    let bytes = 0;
+    for (const [el, file] of Object.entries(pairFiles)) {
+      for (const byBin of Object.values(file.pairs)) for (const k of Object.keys(byBin)) byBin[k] = flat(byBin[k]);
+      const name = path.join(PAIRS, `${el}.json.gz`);
+      fs.writeFileSync(name, zlib.gzipSync(JSON.stringify({ element: el, bin: BIN, records: file.records, pairs: file.pairs }), { level: 9 }));
+      bytes += fs.statSync(name).size;
+      delete pairFiles[el];
     }
-    fs.writeFileSync(PAIRS, JSON.stringify({ bin: BIN, records: pairRecords, pairs }));
-    console.log(`wrote ${PAIRS} (${(fs.statSync(PAIRS).size / 1e6).toFixed(1)} MB)`);
+    console.log(`wrote the atom pairs to ${PAIRS} (${(bytes / 1e6).toFixed(1)} MB)`);
   }
   console.log(`${n} distances from sites at least ${MIN_OCC * 100}% occupied, ${Object.keys(counts).length} elements; wrote ${out} (${(fs.statSync(out).size / 1e3).toFixed(0)} kB)`);
 })();

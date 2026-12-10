@@ -124,20 +124,20 @@ node scripts/net_charge.mjs ../odr-rruff-mineralcalc path/to/pull wordpress-plug
 The pull logs in with the `.env` login and skips pages already saved; delete the
 folder for a fresh one.
 
-The **Bond lengths** tab doesn't need it either. It shows a histogram of the
-distances from silicon (sites at least 90% Si) to every atom within 4 Å, from
-`wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json`, also committed.
-Click a neighbour under the chart to show only it. Its Explore the data table lists
-every atom pair on the chart (record, mineral, pair, distance, bonded or not; search,
-sort, 100 a page), from `data/bond_lengths_pairs.json`; clicking a bar filters it
-to that bar. Bonded means within the element's bonding radius (the dashed line), the
-RRUFF Atomic Parameters database's "Bonding radius", read from `elements.json` in the
-CSV folder (`amcsd_pull.js` writes it). To regenerate both files (no API calls; the
-records come from a pull or a saved record cache):
+The **Bond lengths** tab doesn't need it either. Pick an element in the periodic table
+and it shows a histogram of the distances from that element (sites at least 90% it) to
+every atom within 4 Å, from `wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json`,
+also committed. Click a neighbour under the chart to show only it. Its Explore the data
+table lists every atom pair on the chart (record, mineral, pair, distance, bonded or not;
+search, sort, 100 a page) from that element's `data/bond_pairs/<element>.json.gz`, fetched
+when it's picked; clicking a bar filters it to that bar. Bonded means within the element's
+bonding radius (the dashed line), the RRUFF Atomic Parameters database's "Bonding radius",
+read from `elements.json` in the CSV folder (`amcsd_pull.js` writes it). To regenerate them
+(no API calls; the records come from a pull or a saved record cache):
 
 ```bash
 node scripts/distance_upload.js path/to/pull --csv path/to/distances     # every distance as CSV, ~6 minutes
-node scripts/distance_histograms.js path/to/distances wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json --elements Si --pairs wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths_pairs.json
+node --max-old-space-size=8192 scripts/distance_histograms.js path/to/distances wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json --pairs wordpress-plugin/odr-rruff-cifviewer/data/bond_pairs
 ```
 
 ## Symmetry page
