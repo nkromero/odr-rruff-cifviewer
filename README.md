@@ -124,7 +124,7 @@ node scripts/net_charge.mjs ../odr-rruff-mineralcalc path/to/pull wordpress-plug
 The pull logs in with the `.env` login and skips pages already saved; delete the
 folder for a fresh one.
 
-The **Bond lengths** tab doesn't need it either. Pick an element in the periodic table
+The **Interatomic distances** tab doesn't need it either. Pick an element in the periodic table
 and it shows a histogram of the distances from that element (sites at least 90% it) to
 every atom within 4 Å, from `wordpress-plugin/odr-rruff-cifviewer/data/bond_lengths.json`,
 also committed. Click a neighbour under the chart to show only it. Its Explore the data

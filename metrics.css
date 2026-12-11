@@ -278,7 +278,7 @@
   fill: #1a4472;
 }
 
-/* The Bond lengths tab (bond-lengths.js): the chart box and controls are the charge
+/* The Interatomic distances tab (bond-lengths.js): the chart box and controls are the charge
    histogram's; these are its extras. It has no table of structures under it. */
 #metricsView.bondLengthsTab #metricsExplorer,
 #metricsView.bondLengthsTab #metricsLoadPanel {
@@ -407,7 +407,7 @@
   opacity: 0.5;
 }
 
-/* The periodic table, in its own box above the Bond lengths chart's: elements with distances are
+/* The periodic table, in its own box above the Interatomic distances chart's: elements with distances are
    buttons, the one shown filled in. */
 #metricsView .ptableBox {
   background: var(--m-bg);
@@ -484,7 +484,7 @@
   pointer-events: none;
 }
 
-/* The Bond lengths tab's Explore the data: the same look as the other tabs' (#metricsExplorer). */
+/* The Interatomic distances tab's Explore the data: the same look as the other tabs' (#metricsExplorer). */
 #metricsView .bondExplorer {
   margin-top: 1.5rem;
 }

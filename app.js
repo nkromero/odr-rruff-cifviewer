@@ -227,6 +227,88 @@ function conditionNotes(conditions) {
   });
 }
 
+// --- Notes under the title. AMCSD writes notes ("Sample FP2 [note: ideal = ...]",
+// "Note: T = 100 K") under the article title, and AMC -> CIF puts them in the CIF's
+// _publ_section_title with the title. CIF -> AMC takes the title from the record's citation,
+// so the notes are found apart from it: a line of the CIF's title block, or of the record's
+// current AMC header, that isn't part of the citation's title is a note. Both are read (a
+// record may have no AMC yet), and a note in both is kept once. ---
+
+// Text for comparing: ASCII, lowercase, words only.
+const noteWords = text => toAscii(String(text)).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Whether a line is (a piece of) the title: its words appear in it in order (a long title is
+// wrapped over lines), also with the spaces taken out (a formula spaced differently,
+// "La4-2x Ba2+2x" for "La4-2xBa2+2x"), or nearly all of them do (a word spelled differently).
+function isTitleLine(line, title) {
+  const words = noteWords(line), titleText = noteWords(title);
+  if (!words) return true;
+  if (` ${titleText} `.includes(` ${words} `)) return true;
+  if (words.length >= 8 && titleText.replace(/ /g, '').includes(words.replace(/ /g, ''))) return true;
+  const titleSet = new Set(titleText.split(' '));
+  const list = words.split(' ');
+  return list.length >= 3 && list.filter(w => titleSet.has(w)).length / list.length >= 0.8;
+}
+
+// The note lines among lines that hold the title and then any notes: the lines after the
+// last one that's part of the title and aren't part of it. When no line is part of the title
+// (a CIF from the paper, its own wording of it), there are none.
+function notesAfterTitle(lines, title) {
+  const kept = lines.map(l => l.trim()).filter(Boolean);
+  if (!title) return [];
+  let last = -1;
+  kept.forEach((line, i) => { if (isTitleLine(line, title)) last = i; });
+  if (last === -1) return [];
+  return kept.slice(last + 1).filter(line => !isTitleLine(line, title));
+}
+
+// Each dataset's header lines in an AMC file (the lines before each cell line, back to the
+// end of the dataset before it).
+function amcDatasetHeaders(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  const isAtomRow = line => {
+    const t = line.trim().split(/\s+/);
+    return t.length >= 4 && t.slice(1, 4).every(v => /^-?[\d.]+(\(\d+\))?$/.test(v));
+  };
+  const headers = [];
+  let start = 0;
+  lines.forEach((line, i) => {
+    if (!isAmcCellLine(line)) return;
+    headers.push(lines.slice(start, i).filter(l => l.trim()));
+    // The next header starts after this dataset's atom table.
+    let j = i + 1;
+    while (j < lines.length && (!lines[j].trim() || isAtomTableHeaderLine(lines[j]) || isAtomRow(lines[j]) || j === i + 1)) j++;
+    start = j;
+  });
+  return headers;
+}
+
+// The notes for each dataset: from the CIF's title block and from the record's current AMC
+// (dataset by dataset), each kept once, then the temperature/pressure note unless a note
+// already says it.
+function headerNotes(datasets, apiRecord, title, conditionNotesList) {
+  const amcHeaders = apiRecord ? amcDatasetHeaders(getApiField(apiRecord, 'AMC File Contents')) : [];
+  return datasets.map(({ view }, i) => {
+    const cifLines = (getTag(view, '_publ_section_title') || '').split('\n');
+    let amcLines = [];
+    const amcHeader = amcHeaders[i] || (amcHeaders.length === 1 ? amcHeaders[0] : null);
+    if (amcHeader) {
+      const parsed = parseAmcHeaderLines(amcHeader);
+      amcLines = [...parsed.titleLines, ...parsed.notes];
+    }
+    const notes = [];
+    const seen = new Set();
+    for (const line of [...notesAfterTitle(cifLines, title), ...notesAfterTitle(amcLines, title)]) {
+      const key = noteWords(line);
+      if (!seen.has(key)) { seen.add(key); notes.push(line); }
+    }
+    const condition = conditionNotesList[i];
+    const conditionKey = noteWords((condition || '').replace(/^Note:\s*/i, ''));
+    if (condition && ![...seen].some(k => k.includes(conditionKey))) notes.push(condition);
+    return notes.join('\n');
+  });
+}
+
 // The dataset's cell line ("a b c alpha beta gamma spacegroup") and, for a shifted
 // origin, the line after it. Cell parameters and space group come only from the CIF,
 // never the API.
@@ -252,7 +334,10 @@ function amcCellLines(data) {
 // them): for a CIF from another paper than the record's own. It has no AMCSD code.
 function buildAmcHeader(data, apiRecord, fileName, newHeader = null) {
   const datasets = cifDatasetViews(data);
-  const notes = conditionNotes(datasets.map(({ view }) => measurementConditions(view)));
+  const conditions = conditionNotes(datasets.map(({ view }) => measurementConditions(view)));
+  // A new header is another paper's, so the record's notes don't belong to it.
+  const notes = newHeader ? conditions
+    : headerNotes(datasets, apiRecord, amcHeaderFields(datasets[0].view, apiRecord, fileName).title, conditions);
   const out = datasets.flatMap(({ view, block }, i) => {
     const fields = newHeader ? { ...newHeader, code: '' } : amcHeaderFields(view, apiRecord, fileName);
     const lines = [...amcHeaderLines({ ...fields, extra: notes[i] }), ...amcCellLines(view)];

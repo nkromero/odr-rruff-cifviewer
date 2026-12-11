@@ -16,7 +16,7 @@ const charged = r => has(r.netCharge) && !r.nativeElement;
 const GROUPS = [
   {
     // The distance histograms (bond-lengths.js), from their own file; no counts or table.
-    title: 'Bond lengths',
+    title: 'Interatomic distances',
     bondLengths: true,
     metrics: [],
   },
@@ -320,7 +320,7 @@ const DETAIL_FIELDS = [
 
 const PAGE_SIZE = 100;
 const state = { rows: [], charges: [], hasMetrics: false, columns: COLUMNS, filter: '', search: '', sort: null, desc: false, page: 0, tab: 0 };
-// Charge balance comes from the charge file and Bond lengths from the bond length file, which
+// Charge balance comes from the charge file and Interatomic distances from the bond length file, which
 // ship with the plugin; the other groups need metrics.json.
 const available = group => group.histogram || group.bondLengths || state.hasMetrics;
 const $ = id => document.getElementById(id);
@@ -330,7 +330,7 @@ function count(id) {
   return state.rows.filter(m.test).length;
 }
 
-// One group at a time, picked from tabs above it (the first, Bond lengths, to start), so
+// One group at a time, picked from tabs above it (the first, Interatomic distances, to start), so
 // the table of structures sits right under the counts and chart that filter it.
 function renderSummary() {
   const summary = $('metricsSummary');
@@ -401,7 +401,7 @@ function renderSummary() {
   summary.querySelectorAll('.card, .bin').forEach(c => c.classList.toggle('active', c.dataset.filter === state.filter));
 }
 
-// The Bond lengths tab: its file (data/bond_lengths.json, from scripts/distance_histograms.js,
+// The Interatomic distances tab: its file (data/bond_lengths.json, from scripts/distance_histograms.js,
 // committed with the plugin; the plugin passes odrRruffCifViewer.bondLengthsUrl) is fetched the
 // first time the tab is opened.
 let bondLengths = null;
@@ -421,7 +421,7 @@ function renderBondLengths(box) {
 // redrawn whenever its size changes, so it always fills its space.
 function addEnlarge(box, redraw) {
   let drawn = '';
-  // The chart is looked up each time: the Bond lengths box rebuilds it when another element is picked.
+  // The chart is looked up each time: the Interatomic distances box rebuilds it when another element is picked.
   new ResizeObserver(() => requestAnimationFrame(() => {
     const svg = box.querySelector('svg');
     if (!svg) return;
