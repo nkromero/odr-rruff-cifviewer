@@ -2,7 +2,7 @@
 // Histogram counts of the atom distances distance_upload.js --csv writes, for the bond length
 // histograms (the metrics view's Bond lengths tab, bond-lengths.js): for each element, the
 // distances from its sites that are at least MIN_OCC that element (90% unless --min-occ), split
-// by the neighbour's element, in BIN A steps out to the CSV's cutoff. Counted twice over: every
+// by the neighbour's element, in BIN (0.001) A steps out to the CSV's cutoff. Counted twice over: every
 // record, and only records linked to an IMA mineral.
 //
 //   node scripts/distance_histograms.js csvDir out.json [--min-occ 0.9] [--elements Si,Al]
@@ -25,7 +25,8 @@ const path = require('path');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const BIN = 0.01;
+// 0.001 A, the CSV's precision, so the page can draw any bin width to 3 decimals.
+const BIN = 0.001;
 const MAX = 4;
 const [dir, out] = process.argv.slice(2);
 const option = name => { const k = process.argv.indexOf(name); return k === -1 ? undefined : process.argv[k + 1]; };
@@ -78,7 +79,8 @@ function cells(line) {
     // database_code_amcsd, Dataset, Atom, Atom Element, Atom Occupancy, Neighbour, Neighbour Element, Neighbour Occupancy, Distance
     const c = line.includes('"') ? cells(line) : line.split(',');
     if (!(Number(c[4]) >= MIN_OCC - 1e-9) || !c[3] || !c[6] || (ELEMENTS && !ELEMENTS.has(c[3]))) continue;
-    const k = Math.floor(Number(c[8]) / BIN);
+    // The small nudge keeps a distance on a bin edge in that bin (1.620 / 0.001 is 1619.9999...).
+    const k = Math.floor(Number(c[8]) / BIN + 1e-6);
     if (!(k >= 0 && k < bins)) continue;
     const pair = ((counts[c[3]] ||= {})[c[6]] ||= { all: new Uint32Array(bins), ima: new Uint32Array(bins) });
     pair.all[k]++;

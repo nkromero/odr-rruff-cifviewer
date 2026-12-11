@@ -1,4 +1,4 @@
-// The metrics view's Bond lengths tab: a histogram of the distances from an element (picked in
+// The metrics view's Interatomic distances tab: a histogram of the distances from an element (picked in
 // the periodic table above it, Si to start) to every atom within 4 A across AMCSD, from
 // data/bond_lengths.json (scripts/distance_histograms.js, from the CSV scripts/distance_upload.js
 // --csv writes). Only sites at least 90% that element are counted, and each pair is counted from
@@ -34,10 +34,11 @@ const EXTRA = ['#7a5230', '#5f7f2a', '#b05fa0', '#3f6f8f', '#c07a7a', '#6a6a9a',
 const OTHER = '#a0a0a0';
 const colorOf = rank => (rank < COLORS.length ? COLORS[rank] : EXTRA[(rank - COLORS.length) % EXTRA.length]);
 // Kept between renders, so going to another tab and back keeps what was picked.
-// step: the bin width in the data's 0.01 A bins; custom: whether it came from the Custom box.
+// width: the bin width in A (a whole number of the data's 0.001 A bins); custom: whether it came
+// from the Custom box.
 // The Explore table's: bar (the bar clicked, { lo, hi } in A), filter, search, sort and page.
 const state = {
-  ima: false, step: 2, custom: false, log: false, from: 0, to: 4, picked: new Set(),
+  ima: true, width: 0.02, custom: false, log: false, from: 0, to: 4, picked: new Set(),
   bar: null, filter: 'chart', search: '', sort: { key: 'code', dir: 1 }, page: 0,
 };
 // Each element's atom pairs, for the Explore table: data/bond_pairs/<element>.json.gz (from
@@ -61,8 +62,16 @@ function loadPairs(el) {
   pairCache.set(el, entry);
   return entry.promise;
 }
+// A record's page in the AMCSD database: an ODR search for its AMCSD code (field 7191) in the
+// database (datatype 771), the key base64url-encoded JSON, shown in theme 2187.
+const AMCSD_RECORD_URL = 'https://www.rruff.net/odr/amcsd#/odr/search/display/2187/';
+const amcsdRecordUrl = code => AMCSD_RECORD_URL + btoa(JSON.stringify({ 7191: String(code), dt_id: '771' }))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 // The draw of the box shown, so a redraw (on a resize) always reaches the current element's.
 let currentDraw = null;
+
+// A distance to at most 3 decimals, with no trailing zeros (1.62, 1.625).
+const fmtA = v => String(+v.toFixed(3));
 
 function niceTicks(max) {
   const raw = max / 4, mag = 10 ** Math.floor(Math.log10(raw));
@@ -78,9 +87,9 @@ function render(box, data, afterBuild) {
   const counts = data.counts[ELEMENT] || {};
   box.innerHTML = `
     <div class="chartControls">
-      <label><input type="checkbox" class="ima"> IMA-list minerals only</label>
+      <label><input type="checkbox" class="ima"> IMA minerals</label>
       Bin <span class="seg bins"></span>
-      <label class="custom">Custom <input type="number" class="customBin" min="0.01" max="4" step="0.01" placeholder="0.03"> Å</label>
+      <label class="custom">Custom <input type="number" class="customBin" min="0.001" max="4" step="0.001" placeholder="0.025"> Å</label>
       Count scale <span class="seg scales"></span>
       <label>From <input type="number" class="from" step="0.1" min="0" max="4"> to <input type="number" class="to" step="0.1" min="0" max="4"> Å</label>
       <button type="button" class="zoomOut" hidden>Zoom out</button>
@@ -122,7 +131,8 @@ function render(box, data, afterBuild) {
     b.addEventListener('click', () => {
       if (sym === ELEMENT) return;
       ELEMENT = sym;
-      Object.assign(state, { from: 0, to: data.max, bar: null, filter: 'chart', search: '', page: 0 });
+      // From/To stay, so a zoomed-in chart stays zoomed in on the new element.
+      Object.assign(state, { bar: null, filter: 'chart', search: '', page: 0 });
       state.picked.clear();
       render(box, data, afterBuild);
     });
@@ -134,7 +144,7 @@ function render(box, data, afterBuild) {
   q('.from').value = state.from;
   q('.to').value = state.to;
   if (state.custom) {
-    q('.customBin').value = (state.step * data.bin).toFixed(2);
+    q('.customBin').value = fmtA(state.width);
     q('.custom').classList.add('on');
   }
 
@@ -154,26 +164,26 @@ function render(box, data, afterBuild) {
       el.appendChild(button);
     }
   };
-  seg('.bins', [['0.01 Å', 1], ['0.02', 2], ['0.05', 5], ['0.1', 10]], () => (state.custom ? null : state.step), v => {
-    state.step = v;
+  seg('.bins', [['0.01 Å', 0.01], ['0.02', 0.02], ['0.05', 0.05], ['0.1', 0.1]], () => (state.custom ? null : state.width), v => {
+    state.width = v;
     state.custom = false;
     q('.customBin').value = '';
     q('.custom').classList.remove('on');
   });
   seg('.scales', [['Linear', false], ['Log', true]], () => state.log, v => { state.log = v; });
 
-  // A custom width is rounded to whole 0.01 A bins, the finest the counts have.
+  // A custom width is rounded to whole 0.001 A bins, the finest the counts have.
   q('.customBin').addEventListener('input', () => {
     const v = Number(q('.customBin').value);
     if (!(v > 0)) return;
-    state.step = Math.max(1, Math.round(v / data.bin));
+    state.width = +(Math.max(1, Math.round(v / data.bin)) * data.bin).toFixed(3);
     state.custom = true;
     q('.custom').classList.add('on');
     box.querySelectorAll('.bins button').forEach(b => b.classList.remove('on'));
     draw();
   });
   q('.customBin').addEventListener('change', () => {
-    if (Number(q('.customBin').value) > 0) q('.customBin').value = (state.step * data.bin).toFixed(2);
+    if (Number(q('.customBin').value) > 0) q('.customBin').value = fmtA(state.width);
   });
   q('.ima').addEventListener('change', () => { state.ima = q('.ima').checked; fillNeighbours(); draw(); });
   for (const end of ['from', 'to']) q(`.${end}`).addEventListener('input', () => { state[end] = Number(q(`.${end}`).value); draw(); });
@@ -222,7 +232,7 @@ function render(box, data, afterBuild) {
     if (e.type !== 'pointerup') return;
     const x = clampX(xOf(e));
     const a = distAt(Math.min(x, x0)), b = distAt(Math.max(x, x0));
-    setRange(Math.floor(a * 100) / 100, Math.ceil(b * 100) / 100);
+    setRange(Math.floor(a * 1000) / 1000, Math.ceil(b * 1000) / 1000);
   };
   svg.addEventListener('pointerup', endDrag);
   svg.addEventListener('pointercancel', endDrag);
@@ -242,7 +252,7 @@ function render(box, data, afterBuild) {
   // --- Explore the data: every atom pair on the chart (its neighbours, From/To and the IMA box),
   // in a table like the other tabs' (a search, a filter, sortable columns, 100 a page), from
   // data/bond_lengths_pairs.json. Clicking a bar filters it to that bar; Bonded / Not bonded go by
-  // the element's bonding radius. A record opens in the AMCSD Toolkit. ---
+  // the element's bonding radius. A record opens on its AMCSD page. ---
   const radius = (data.radii || {})[ELEMENT];
   box.parentElement.querySelectorAll('.bondExplorer').forEach(el => el.remove());
   const ex = document.createElement('div');
@@ -308,7 +318,7 @@ function render(box, data, afterBuild) {
   function updateExplorer() {
     box.querySelectorAll('.lengthBin').forEach(g => g.classList.toggle('active', Boolean(state.bar) && Math.abs(Number(g.dataset.lo) - state.bar.lo) < 1e-9));
     if (!state.bar && state.filter === 'bar') state.filter = 'chart';
-    const range = state.bar ? `${state.bar.lo.toFixed(2)}–${state.bar.hi.toFixed(2)} Å` : '';
+    const range = state.bar ? `${fmtA(state.bar.lo)}–${fmtA(state.bar.hi)} Å` : '';
     const options = [['chart', 'Everything on the chart']];
     if (radius) options.push(['bonded', `Bonded: within ${ELEMENT}'s bonding radius (${radius} Å)`], ['notBonded', `Not bonded: beyond ${radius} Å`]);
     if (state.bar) options.push(['bar', `The bar clicked: ${range}`]);
@@ -359,9 +369,8 @@ function render(box, data, afterBuild) {
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const { key: sk, dir } = state.sort;
     e$('thead').innerHTML = '<tr>' + COLUMNS.map(([k, label]) => `<th data-sort="${k}">${label}${k === sk ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr>';
-    const base = location.pathname;
     e$('tbody').innerHTML = rows.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE).map(r => '<tr>'
-      + `<td>${r.uuid ? `<a href="${base}?UUID=${encodeURIComponent(r.uuid)}" target="_blank" rel="noopener" title="Open in the AMCSD Toolkit">${esc(r.code)}</a>` : esc(r.code)}</td>`
+      + `<td><a href="${amcsdRecordUrl(r.code)}" target="_blank" rel="noopener" title="Open in the AMCSD database">${esc(r.code)}</a></td>`
       + `<td>${esc(r.mineral)}</td><td>${esc(r.pair)}</td><td>${esc(r.nb)}</td><td class="num">${r.d.toFixed(3)}</td>`
       + `<td${r.bonded === false ? ' class="no"' : ''}>${r.bonded === null ? '' : r.bonded ? 'yes' : 'no'}</td><td class="num">${r.n}</td></tr>`).join('');
     e$('.exPage').textContent = `Page ${state.page + 1} of ${pages.toLocaleString()}`;
@@ -397,7 +406,7 @@ function render(box, data, afterBuild) {
   }
 
   function draw() {
-    const k = key(), width = data.bin * state.step;
+    const k = key(), width = state.width;
     const from = Math.max(0, state.from || 0);
     const to = Math.min(data.max, state.to || data.max);
     if (!(to > from)) return;
@@ -446,7 +455,7 @@ function render(box, data, afterBuild) {
     for (let i = 0; i < nBins; i++) {
       const lo = from + i * width, hi = lo + width;
       const detail = series.length === 1 ? '' : names.map((nm, s) => (stacks[s][i] ? `\n${ELEMENT}–${nm}: ${stacks[s][i].toLocaleString()}` : '')).join('');
-      let g = `<g class="lengthBin" data-lo="${lo}"><title>${lo.toFixed(2)}–${hi.toFixed(2)} Å: ${sums[i].toLocaleString()}${detail}</title><rect class="hit" x="${L + i * slot}" y="${T}" width="${slot}" height="${ph}"/>`;
+      let g = `<g class="lengthBin" data-lo="${lo}"><title>${fmtA(lo)}–${fmtA(hi)} Å: ${sums[i].toLocaleString()}${detail}</title><rect class="hit" x="${L + i * slot}" y="${T}" width="${slot}" height="${ph}"/>`;
       // On a log scale each part's height is its share of the whole bar's.
       let base = T + ph;
       const top = sums[i] ? y(sums[i]) : T + ph;

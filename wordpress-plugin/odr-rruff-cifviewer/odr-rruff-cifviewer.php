@@ -2,7 +2,7 @@
 /**
  * Plugin Name: ODR RRUFF CIF Viewer
  * Description: Reads a CIF and creates the AMC header
- * Version: 1.5.5
+ * Version: 1.5.6
  * Author: Nathan
  */
 
@@ -10,7 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'CIF_VIEWER_VERSION', '1.5.5' );
+define( 'CIF_VIEWER_VERSION', '1.5.6' );
 define( 'CIF_VIEWER_URL', plugin_dir_url( __FILE__ ) );
 define( 'CIF_VIEWER_TOKEN_URL', 'https://www.rruff.net/odr_rruff/api/v4/token' );
 define( 'CIF_VIEWER_RECORD_URL', 'https://www.rruff.net/odr_rruff/api/v4/dataset/record/' );
@@ -803,7 +803,7 @@ function cif_viewer_shortcode() {
 		'metricsUrl'     => CIF_VIEWER_URL . 'data/metrics.json',
 		// The net charges for the metrics view's Charge balance tab (scripts/net_charge.mjs), committed.
 		'netChargeUrl'   => CIF_VIEWER_URL . 'data/net_charge.json',
-		// The distance histograms for its Bond lengths tab (scripts/distance_histograms.js), committed.
+		// The distance histograms for its Interatomic distances tab (scripts/distance_histograms.js), committed.
 		'bondLengthsUrl'      => CIF_VIEWER_URL . 'data/bond_lengths.json',
 		// Each element's atom pairs for its Explore table (distance_histograms.js --pairs), the folder.
 		'bondPairsUrl'        => CIF_VIEWER_URL . 'data/bond_pairs/',
