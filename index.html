@@ -47,7 +47,7 @@
         <textarea id="amcHeaderOutput" readonly rows="1"></textarea>
         <button id="copyHeaderBtn">Copy</button>
         <button id="editHeaderBtn" data-edits="amcHeaderOutput">Edit</button>
-        <button id="sendHeaderBtn" disabled>Send</button>
+        <button id="sendHeaderBtn" disabled>Send to AMC File</button>
         <div id="sendHeaderStatus"></div>
       </div>
 
@@ -70,7 +70,7 @@
         <button id="copyAmcToCifBtn">Copy</button>
         <button id="editAmcToCifBtn" data-edits="amcToCifOutput">Edit</button>
         <textarea id="amcToCifOutput" readonly rows="1"></textarea>
-        <button id="sendAmcToCifBtn" disabled>Send</button>
+        <button id="sendAmcToCifBtn" disabled>Send to Minimal CIF</button>
         <div id="sendAmcToCifStatus"></div>
       </div>
 
@@ -87,16 +87,23 @@
 
       <div id="tableToAmcSection">
         <h3>Paper Table &rarr; AMC</h3>
-        <p class="table-intro">Fill in the fields from top to bottom, in the order they go into the AMC file, which is built below as you type. Fields are filled from the record loaded with ?UUID=; they only make the AMC text here and change nothing in the record.</p>
+        <p class="table-intro">Fill in the fields from top to bottom, in the order they go into the AMC file, which is built below as you type. Fields are filled from the record loaded with ?UUID=, and change nothing in it. Save as new record, below the AMC, puts the AMC into a new AMCSD record.</p>
 
         <div class="table-card">
           <div class="table-card-head"><label for="tableNameInput">Name</label></div>
-          <input type="text" id="tableNameInput" spellcheck="false" placeholder="Mineral or chemical name">
-          <p id="tableIdealFormula" class="table-fixed" hidden></p>
+          <input type="text" id="tableNameInput" spellcheck="false" placeholder="Mineral or chemical name" list="tableMineralList" autocomplete="off">
+          <datalist id="tableMineralList"></datalist>
+          <p id="tableNameHint" class="table-hint"></p>
         </div>
 
         <div class="table-card">
           <div class="table-card-head"><span class="table-card-title">Reference</span></div>
+          <label class="table-sublabel" for="tableReferenceIdInput">Reference ID</label>
+          <div class="table-inline">
+            <input type="text" id="tableReferenceIdInput" spellcheck="false" placeholder="26357" inputmode="numeric">
+            <button id="tableReferenceLookupBtn" type="button">Look up</button>
+          </div>
+          <p id="tableReferenceStatus" class="table-hint"></p>
           <label class="table-sublabel" for="tableAuthorsInput">Authors</label>
           <input type="text" id="tableAuthorsInput" spellcheck="false" placeholder="Smith J, Jones A">
           <label class="table-sublabel" for="tableJournalInput">Journal, volume, year, pages</label>
@@ -125,9 +132,10 @@
         <div class="table-card">
           <div class="table-card-head">
             <label for="tableCodeInput">AMCSD code</label>
-            <span class="table-optional">if it has one</span>
           </div>
+          <label class="table-check"><input type="checkbox" id="tableNewRecordToggle"> New record: it gets the next AMCSD code when it is saved</label>
           <input type="text" id="tableCodeInput" spellcheck="false" placeholder="0012345">
+          <p class="table-hint">Fill in the code of the record being rewritten, or tick New record for one that has none yet. A new record's code is only taken when Save as new record is clicked, below the AMC, so nothing is used up before then.</p>
         </div>
 
         <div class="table-card">
@@ -188,6 +196,15 @@
           <div id="tableFormula" class="table-formula"></div>
           <div id="tableToAmcStatus" class="table-notes"></div>
           <textarea id="tableToAmcOutput" readonly rows="1"></textarea>
+          <div id="tableSaveBox" class="table-save">
+            <button id="saveTableToAmcRecordBtn" type="button">Save as new record</button>
+            <label class="table-check"><input type="checkbox" id="tableKeepPrivate"> Keep it private (hidden on AMCSD until made public in ODR)</label>
+            <p id="tableSaveStatus" class="table-hint"></p>
+          </div>
+          <div id="tableSendBox" class="table-save" hidden>
+            <button id="sendTableToAmcBtn" type="button" disabled>Send to AMC File</button>
+            <p id="sendTableToAmcStatus" class="table-hint"></p>
+          </div>
         </div>
       </div>
 

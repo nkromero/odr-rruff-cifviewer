@@ -44,6 +44,15 @@ const RECORD_FILE_KINDS = {
   },
 };
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+// The databases a new AMCSD record (Paper Table -> AMC, Save as a new record) is made in and
+// linked to: the AMCSD records, the Bibliography (whose records are named by their Reference
+// ID) and the IMA minerals (named by the mineral). Each AMCSD record is named by its code.
+const AMCSD_DATABASE_UUID = 'bf04d8bf310bcf7a1126d2f042c6';
+const BIBLIOGRAPHY_DATABASE_UUID = 'e7e7e1706e6163550eb03129883a';
+const IMA_DATABASE_UUID = '8737e9e4212f5eac3703aeeb5cae';
+// Every record's UUID and name; a limit of 0 returns all of them.
+const recordListUrl = databaseUuid => `${API_BASE}/search/database/${databaseUuid}/records/0/0.json`;
+const RECORD_LIST_CACHE_MS = 24 * 60 * 60 * 1000;
 // The ODR symmetry database the symmetry page (symmetry.html) lists.
 const SYMMETRY_DATABASE_UUID = 'e1caf946bba4b04aa57262848214';
 // Every record's UUID; a limit of 0 returns all of them.
@@ -222,7 +231,7 @@ async function fetchApiText(url, init = {}) {
 // only deleted once the new one is in the field, so a failed upload changes nothing. The text ODR
 // stores is checked against what was sent.
 async function uploadRecordFile(kind, { recordUuid, text }) {
-  const { fileField: FILE_FIELD, textField: TEXT_FIELD, label, what, fileName: nameFile, type } = RECORD_FILE_KINDS[kind];
+  const { what } = RECORD_FILE_KINDS[kind];
   if (!ALLOW_MINIMAL_CIF_UPLOAD) {
     throw Object.assign(new Error('Sending to the database is switched off for now.'), { status: 403 });
   }
@@ -232,17 +241,30 @@ async function uploadRecordFile(kind, { recordUuid, text }) {
   if (typeof text !== 'string' || !text.trim()) {
     throw Object.assign(new Error(`There is no ${what} to send.`), { status: 400 });
   }
-
   const record = JSON.parse(await fetchApiJson(RECORD_URL + encodeURIComponent(recordUuid)));
+  return JSON.stringify(await putRecordFile(kind, record, text));
+}
+
+// A field of the record by name, or from its database's template (fetched once per `cache`)
+// when the record leaves it out for having no value; null when the database has no such field.
+async function recordFieldByName(record, name, cache = {}) {
+  const field = (record.fields || []).find(f => f.field_name === name);
+  if (field) return field;
+  cache.template = cache.template || JSON.parse(await fetchApiJson(TEMPLATE_URL + encodeURIComponent(record.database_uuid)));
+  const found = (cache.template.fields || []).find(f => f.name === name);
+  return found ? { field_uuid: found.field_uuid, template_field_uuid: found.template_field_uuid, files: [] } : null;
+}
+
+// Puts the text into the record (fetched just before) as a file and as text: see uploadRecordFile.
+async function putRecordFile(kind, record, text) {
+  const { fileField: FILE_FIELD, textField: TEXT_FIELD, label, what, fileName: nameFile, type } = RECORD_FILE_KINDS[kind];
+  const recordUuid = record.record_uuid;
   const recordField = name => (record.fields || []).find(f => f.field_name === name);
-  let template;
+  const cache = {};
   async function findField(name) {
-    const field = recordField(name);
-    if (field) return field;
-    template = template || JSON.parse(await fetchApiJson(TEMPLATE_URL + encodeURIComponent(record.database_uuid)));
-    const found = (template.fields || []).find(f => f.name === name);
-    if (!found) throw Object.assign(new Error(`That record's database has no ${name} field.`), { status: 400 });
-    return { field_uuid: found.field_uuid, template_field_uuid: found.template_field_uuid, files: [] };
+    const field = await recordFieldByName(record, name, cache);
+    if (!field) throw Object.assign(new Error(`That record's database has no ${name} field.`), { status: 400 });
+    return field;
   }
   const fileField = await findField(FILE_FIELD);
   const textField = await findField(TEXT_FIELD);
@@ -291,7 +313,214 @@ async function uploadRecordFile(kind, { recordUuid, text }) {
     throw Object.assign(new Error(`The file was sent, but the ${TEXT_FIELD} ODR stored is not the ${what} that was sent.`), { status: 502 });
   }
   console.log(`${FILE_FIELD} sent to record ${recordUuid}: file ${fileName} (${removed} old file(s) deleted), text ${text.length} chars`);
-  return JSON.stringify({ replaced, fileName, removed, length: text.length });
+  return { replaced, fileName, removed, length: text.length };
+}
+
+// --- A new AMCSD record from Paper Table -> AMC ---
+
+// Each database's list of { unique_id, record_name }, kept for a day. fresh: fetched now
+// whatever the age (the AMCSD codes, read when a code is given out).
+const recordLists = new Map();
+
+async function recordList(databaseUuid, { fresh = false, maxAgeMs = RECORD_LIST_CACHE_MS } = {}) {
+  const cachedList = recordLists.get(databaseUuid);
+  if (!fresh && cachedList && Date.now() - cachedList.time < maxAgeMs) return cachedList.records;
+  const { records = [] } = JSON.parse(await fetchApiJson(recordListUrl(databaseUuid)));
+  recordLists.set(databaseUuid, { records, time: Date.now() });
+  return records;
+}
+
+// The IMA mineral names for the Name box's list, as { minerals: [{ name, uuid }] }.
+async function fetchMineralList() {
+  const records = await recordList(IMA_DATABASE_UUID);
+  const minerals = records.filter(r => r.record_name).map(r => ({ name: String(r.record_name), uuid: r.unique_id }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return JSON.stringify({ minerals });
+}
+
+// The IMA mineral record of this name (case ignored), or undefined.
+async function findMineral(name) {
+  const wanted = String(name || '').trim().toLowerCase();
+  if (!wanted) return undefined;
+  return (await recordList(IMA_DATABASE_UUID)).find(r => String(r.record_name).trim().toLowerCase() === wanted);
+}
+
+// The Bibliography record with this Reference ID, or undefined. A reference added since the
+// list was read is found by reading it again (at most once a minute).
+async function findReference(referenceId) {
+  const find = records => records.find(r => String(r.record_name) === String(referenceId));
+  let found = find(await recordList(BIBLIOGRAPHY_DATABASE_UUID));
+  if (!found) found = find(await recordList(BIBLIOGRAPHY_DATABASE_UUID, { maxAgeMs: 60 * 1000 }));
+  return found;
+}
+
+// The reference's Bibliography record, as { referenceId, record }.
+async function fetchReference(referenceId) {
+  const found = await findReference(referenceId);
+  if (!found) throw Object.assign(new Error(`No reference with the ID ${referenceId}.`), { status: 404 });
+  const record = JSON.parse(await fetchApiJson(RECORD_URL + encodeURIComponent(found.unique_id)));
+  return JSON.stringify({ referenceId: String(referenceId), record });
+}
+
+// The AMC's cell line: a b c alpha beta gamma and the space group.
+const AMC_CELL_LINE_RE = /^\s*(\d[\d.]*)\s+(\d[\d.]*)\s+(\d[\d.]*)\s+(\d[\d.]*)\s+(\d[\d.]*)\s+(\d[\d.]*)\s+(\S+)\s*$/;
+const AMC_CODE_LINE_RE = /^_database_code_amcsd\b.*$/m;
+
+// The AMC text with this code in its _database_code_amcsd line, which goes just before the cell
+// line when the text has none.
+function withAmcsdCode(text, code) {
+  const line = `_database_code_amcsd ${code}`;
+  if (AMC_CODE_LINE_RE.test(text)) return text.replace(AMC_CODE_LINE_RE, line);
+  const lines = text.split(/\r?\n/);
+  const cell = lines.findIndex(l => AMC_CELL_LINE_RE.test(l));
+  lines.splice(cell, 0, line);
+  return lines.join('\n');
+}
+
+// The next AMCSD code: one more than the highest any record has, seven digits.
+async function nextAmcsdCode() {
+  const records = await recordList(AMCSD_DATABASE_UUID, { fresh: true });
+  const highest = Math.max(0, ...records.map(r => String(r.record_name)).filter(n => /^\d+$/.test(n)).map(Number));
+  return String(highest + 1).padStart(7, '0');
+}
+
+// POST dataset/<uuid>/record makes an empty record; ODR answers with a redirect to
+// dataset/record/<new uuid>, which is read without following it. With public_date the record is
+// public at once (the API default is private).
+async function createEmptyRecord(databaseUuid, makePublic) {
+  const token = await getToken();
+  const body = new URLSearchParams(makePublic ? { public_date: new Date().toISOString().replace('T', ' ').slice(0, 19) } : {});
+  const res = await rateLimited(() => fetch(`${API_BASE}/dataset/${encodeURIComponent(databaseUuid)}/record`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Bearer ${token}` },
+    body: body.toString(),
+    redirect: 'manual',
+  }));
+  const uuid = (res.headers.get('location') || '').match(/dataset\/record\/(\w+)/);
+  if (!uuid) {
+    if (res.status === 401) cached.token = '';
+    const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+    throw Object.assign(new Error(`POST /dataset/record failed: ${res.status}${detail ? ` - ${detail}` : ''}`), { status: res.status === 403 ? 403 : 502 });
+  }
+  return uuid[1];
+}
+
+// Sets one text field and checks the value ODR stored; returns the updated record.
+async function setRecordValue(recordUuid, field, value) {
+  const updated = JSON.parse(await fetchApiText(fieldValueUrl(recordUuid, field.field_uuid), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ value }),
+  }));
+  const stored = ((updated.fields || []).find(f => f.field_uuid === field.field_uuid) || {}).value;
+  if (String(stored ?? '').trim() !== String(value).trim()) {
+    throw Object.assign(new Error(`ODR didn't store ${field.field_name || 'a field'} as sent.`), { status: 502 });
+  }
+  return updated;
+}
+
+// One save at a time, so two saves on this server can't take the same code.
+let newRecordQueue = Promise.resolve();
+
+// Makes a new AMCSD record for an AMC file of one dataset (Paper Table -> AMC, Save as a new
+// record): the next AMCSD code is given out only now, so a record abandoned before saving uses
+// none. The record is made, linked to the reference (by Reference ID) and the IMA mineral of
+// that name (when there is one), its code, name, locality, cell and space group are set, and the
+// AMC (with its _database_code_amcsd line) goes in as the AMC File and AMC File Contents. Another
+// record given the same code meanwhile (from ODR's own pages) is found by reading the codes again
+// once it is set, and the code moved on. If a step fails the new record is deleted again, so
+// nothing is left half made.
+function createAmcRecord(body) {
+  const run = newRecordQueue.then(() => createAmcRecordNow(body));
+  newRecordQueue = run.catch(() => {});
+  return run;
+}
+
+async function createAmcRecordNow({ text, name, referenceId, locality, makePublic }) {
+  if (!ALLOW_MINIMAL_CIF_UPLOAD) {
+    throw Object.assign(new Error('Sending to the database is switched off for now.'), { status: 403 });
+  }
+  if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('There is no AMC file to save.'), { status: 400 });
+  const cellLines = text.split(/\r?\n/).filter(l => AMC_CELL_LINE_RE.test(l));
+  if (cellLines.length !== 1) {
+    throw Object.assign(new Error(cellLines.length ? 'The AMC has more than one dataset; a new record takes one.' : 'The AMC has no cell line (a b c alpha beta gamma space group).'), { status: 400 });
+  }
+  name = String(name || text.split(/\r?\n/)[0] || '').trim();
+  if (!name) throw Object.assign(new Error('The record needs a name.'), { status: 400 });
+  referenceId = String(referenceId || '').trim();
+  if (referenceId && !/^\d+$/.test(referenceId)) throw Object.assign(new Error('The Reference ID is a number.'), { status: 400 });
+
+  // Everything that is only looked up comes first, so a mistake there makes no record.
+  const reference = referenceId ? await findReference(referenceId) : undefined;
+  if (referenceId && !reference) throw Object.assign(new Error(`No reference with the ID ${referenceId}.`), { status: 400 });
+  const mineral = await findMineral(name);
+
+  const recordUuid = await createEmptyRecord(AMCSD_DATABASE_UUID, !!makePublic);
+  try {
+    const links = [
+      ...(reference ? [{ database_uuid: BIBLIOGRAPHY_DATABASE_UUID, record_uuid: reference.unique_id }] : []),
+      ...(mineral ? [{ database_uuid: IMA_DATABASE_UUID, record_uuid: mineral.unique_id }] : []),
+    ];
+    if (links.length) {
+      const linked = JSON.parse(await fetchApiText(`${API_BASE}/dataset/record`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ record_uuid: recordUuid, database_uuid: AMCSD_DATABASE_UUID, records: links }),
+      }));
+      const missing = links.filter(l => !(linked.records || []).some(r => r.record_uuid === l.record_uuid));
+      if (missing.length) throw Object.assign(new Error('ODR did not link the record to its reference and mineral.'), { status: 502 });
+    }
+
+    let record = JSON.parse(await fetchApiJson(RECORD_URL + encodeURIComponent(recordUuid)));
+    const cache = {};
+    const field = async (fieldName, required) => {
+      const found = await recordFieldByName(record, fieldName, cache);
+      if (!found && required) throw Object.assign(new Error(`The AMCSD database has no ${fieldName} field.`), { status: 400 });
+      return found && { ...found, field_name: fieldName };
+    };
+    const codeField = await field('database_code_amcsd', true);
+
+    // The code, moved on if another record took the same one meanwhile.
+    let code;
+    for (let attempt = 0; ; attempt++) {
+      code = await nextAmcsdCode();
+      record = await setRecordValue(recordUuid, codeField, code);
+      const others = (await recordList(AMCSD_DATABASE_UUID, { fresh: true }))
+        .filter(r => String(r.record_name) === code && r.unique_id !== recordUuid);
+      if (!others.length) break;
+      if (attempt === 2) throw Object.assign(new Error(`Another record took the code ${code}; try again.`), { status: 409 });
+    }
+
+    const [a, b, c, alpha, beta, gamma, spaceGroup] = cellLines[0].trim().split(/\s+/);
+    const values = [
+      ['Mineral', name, true],
+      ['Locality', String(locality || '').trim()],
+      ...Object.entries({ a, b, c, alpha, beta, gamma }),
+      ['Space Group', spaceGroup.replace(/^\*/, '')],
+    ];
+    for (const [fieldName, value, required] of values) {
+      if (!value) continue;
+      const f = await field(fieldName, required);
+      if (f) record = await setRecordValue(recordUuid, f, value);
+    }
+
+    const amc = withAmcsdCode(text.replace(/\r\n/g, '\n'), code);
+    const file = await putRecordFile('amc-file', record, amc);
+    console.log(`New AMCSD record ${recordUuid}: code ${code}, ${name}${reference ? `, reference ${referenceId}` : ''}${mineral ? ', IMA mineral linked' : ''}`);
+    return JSON.stringify({
+      recordUuid, code, fileName: file.fileName, text: amc,
+      reference: reference ? referenceId : '', mineral: mineral ? String(mineral.record_name) : '', public: !!makePublic,
+    });
+  } catch (err) {
+    // Nothing half made is left behind.
+    try {
+      await fetchApiText(`${API_BASE}/record/${encodeURIComponent(recordUuid)}`, { method: 'DELETE' });
+      err.message += ' The new record was deleted again, so nothing was saved.';
+    } catch (deleteErr) {
+      err.message += ` The new record (${recordUuid}) could not be deleted again: ${deleteErr.message}`;
+    }
+    throw err;
+  }
 }
 
 function readJsonBody(req) {
@@ -432,6 +661,29 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, await fetchCifFile(fileMatch[1]));
     } catch (err) {
       console.error(`File ${fileMatch[1]}: ${err.message}`);
+      sendJson(res, err.status || 500, { message: err.message });
+    }
+    return;
+  }
+  const referenceMatch = pathname.match(/^\/api\/reference\/(\d{1,12})$/);
+  const lookupRoute = pathname === '/api/minerals' ? fetchMineralList
+    : referenceMatch ? () => fetchReference(referenceMatch[1]) : null;
+  if (lookupRoute) {
+    if (req.method !== 'GET') return sendJson(res, 405, { message: 'Method not allowed' });
+    try {
+      sendJson(res, 200, await lookupRoute());
+    } catch (err) {
+      console.error(`${pathname}: ${err.message}`);
+      sendJson(res, err.status || 500, { message: err.message });
+    }
+    return;
+  }
+  if (pathname === '/api/new-amc-record') {
+    if (req.method !== 'POST') return sendJson(res, 405, { message: 'Method not allowed' });
+    try {
+      sendJson(res, 200, await createAmcRecord(await readJsonBody(req)));
+    } catch (err) {
+      console.error(`New AMCSD record: ${err.message}`);
       sendJson(res, err.status || 500, { message: err.message });
     }
     return;

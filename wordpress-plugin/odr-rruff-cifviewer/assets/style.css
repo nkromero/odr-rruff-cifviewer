@@ -299,14 +299,56 @@
   margin-top: 0;
 }
 
-/* Shown, not edited: the record's IMA ideal formula. */
-.table-fixed {
-  margin: 0.5rem 0 0;
-  padding: 0.35rem 0.6rem;
-  border-radius: 8px;
-  background: #f6f8fb;
-  color: #3d4b5c;
-  font-size: 0.85rem;
+/* The Reference ID box and its Look up button side by side. */
+.table-inline {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* No bottom margin, so the button stays centred on the box. */
+.cif-viewer-app .table-inline button {
+  margin: 0;
+}
+
+#tableToAmcSection .table-inline input[type="text"] {
+  width: 10rem;
+  flex: 0 0 auto;
+}
+
+.table-check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.45rem;
+  font-size: 0.88rem;
+  font-weight: normal;
+}
+
+#tableToAmcSection input[hidden] {
+  display: none;
+}
+
+/* Save as new record, under the AMC. */
+.table-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  margin-top: 0.75rem;
+}
+
+.table-save[hidden] {
+  display: none;
+}
+
+.table-save .table-check {
+  margin: 0;
+}
+
+.cif-viewer-app .table-save .table-hint {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .table-checks {

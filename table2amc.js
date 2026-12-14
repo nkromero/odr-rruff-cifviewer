@@ -38,8 +38,31 @@ const PAPER_VALUE_RE = /^([+-]?)(\d*)(?:\.(\d*))?(?:\((\d+)\))?$/;
 // point as a comma ("0,1724(2)"). A footnote mark after a value ("0.028
 // (8)*", where * marks a Uiso among Ueq) is dropped, and so is one standing
 // on its own ("0.080 *", a value fixed in the refinement).
+//
+// A table value never starts with anything but a sign, a digit or a point, so a
+// character that a PDF font's broken encoding put in place of the minus sign
+// is read as one when it comes right before a number:
+//  - À, Ð, Ñ, ÿ and ˆ: a minus or dash read through the wrong code page (Mac
+//    Roman's en and em dash are Ð and Ñ in Windows-1252), as older journal PDFs
+//    and their fonts give it;
+//  - ¯, the overbar crystallographers write for a negative number, and _, an
+//    OCR reading of a minus;
+//  - 一 and ー, the CJK dashes a Chinese or Japanese PDF font puts in;
+//  - U+FFFD (a character the copy lost) and a private-use character (a symbol
+//    font's glyph with no Unicode, which shows as a box), but not the bracket
+//    pieces symbol fonts draw matrices with (U+F0E6-U+F0FE, U+F8E5-U+F8FF).
+// A minus sign split from its number by one space ("- 0.0022(7)", from a PDF
+// that places the minus as its own glyph) is put back on it. Any other
+// character before a number is left, and the note on its row names it.
+const NUMBER_MINUS_RE = /(^|[\s(])(?:[ÀÐÑÿˆ¯_\u4E00\u30FC\uFFFD\uE000-\uF0E5\uF0FF-\uF8E4]|- (?=\.?\d[\d.]*(?:\(\d+\))?(?:\s|$)))(?=\.?\d)/gu;
+// Old British journals print the decimal point raised ("0·1234(5)").
+const RAISED_POINT_RE = /(^|\d)[·∙⋅](?=\d)/g;
+
 function paperTableTokens(line) {
   return normalizeMinusSigns(line)
+    .replace(RAISED_POINT_RE, '$1.')
+    .replace(/(^|\s)[·∙⋅](?=\d)/g, '$1.')
+    .replace(NUMBER_MINUS_RE, '$1-')
     .replace(/(\d)\s+(\(\d+\))/g, '$1$2')
     .trim()
     .split(/\s+/)
@@ -408,6 +431,12 @@ function readPaperTables(text, powers, columnsText = '', anisoText = '', anisoCo
     const bad = brokenAtomRow(tokens);
     if (bad) {
       notes.push(`${tokens[0]}: couldn't read ${bad.map(t => `"${t}"`).join(', ')} as ${bad.length === 1 ? 'a number' : 'numbers'}, so the row was left out; fix ${bad.length === 1 ? 'it' : 'them'} in the table (marked red).`);
+      // A character the PDF put before a number that isn't read as a minus sign, named so a
+      // new kind can be added to NUMBER_MINUS_RE.
+      const odd = [...new Set(bad.map(t => t.match(/^([^\x00-\x7F])\.?\d/u)).filter(Boolean).map(m => m[1]))];
+      if (odd.length) {
+        notes.push(`${tokens[0]}: ${odd.map(ch => `"${ch}" (U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')})`).join(', ')} before a number isn't read as a minus sign. If it is one, type - in its place (and tell us its code, so it can be read next time).`);
+      }
       return;
     }
 
@@ -592,10 +621,12 @@ function paperDatasetRows(dataset, options, allowThirds, thirdLike) {
 //   M1 Li0.35 Al0.10 Fe2+0.07 Mg.05 Mn.03 □0.55
 //   F  F.60 OH.40
 // Each species is an element with an optional charge (Fe2+), or OH, Wat or
-// H2O, followed by its occupancy; a vacancy (□, [], Vac) is skipped. A line
-// whose site isn't in the table is pointed out.
+// H2O, followed by its occupancy; a vacancy (□, [], Vac) is skipped. A site
+// holding one species alone needs no occupancy ("M1 Fe" or "M1 Fe 1": M1 is
+// all Fe). A line whose site isn't in the table is pointed out.
 
 const SITE_SPECIES_RE = /^(OH|Wat|H2O|[A-Z][a-z]?(?:\d[+-])?)(\d*\.\d+|\d+)$/;
+const SITE_BARE_SPECIES_RE = /^(OH|Wat|H2O|[A-Z][a-z]?(?:\d[+-])?)$/;
 const SITE_VACANCY_RE = /^(□|☐|\[\]|vac|vacancy|v)(\d*\.\d+|\d+)?$/i;
 
 // { site: [{ species, occ }] } from the site occupancies text, plus notes.
@@ -603,18 +634,23 @@ function readSiteContents(text) {
   const sites = new Map();
   const notes = [];
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    // "Li 0.35" is read the same as "Li0.35", and "Li_0.35" (a pasted subscript) too.
-    const tokens = line.trim().replace(/_/g, '').replace(/([A-Za-z+-])\s+(\d*\.\d+)/g, '$1$2').split(/[\s,;]+/).filter(Boolean);
+    // "Li 0.35" is read the same as "Li0.35", "Fe 1" as "Fe1", and "Li_0.35" (a pasted subscript) too.
+    const tokens = line.trim().replace(/_/g, '').replace(/([A-Za-z+-])\s+(\d*\.\d+|\d+(?![\d.]*[+-]))/g, '$1$2').split(/[\s,;]+/).filter(Boolean);
     if (!tokens.length) continue;
     const [site, ...rest] = tokens;
     const species = [];
     const unread = [];
+    const bare = [];
     for (const token of rest) {
       if (SITE_VACANCY_RE.test(token)) continue;
       const m = token.match(SITE_SPECIES_RE);
       if (m) species.push({ species: m[1] === 'H2O' ? 'Wat' : m[1], occ: m[2] });
+      else if (SITE_BARE_SPECIES_RE.test(token) && (/^(OH|Wat|H2O)$/.test(token) || UnitCell.elementOf(token.replace(/\d[+-]$/, '')) === token.replace(/\d[+-]$/, ''))) bare.push(token);
       else unread.push(token);
     }
+    // One species with no occupancy fills the site.
+    if (bare.length === 1 && !species.length) species.push({ species: bare[0] === 'H2O' ? 'Wat' : bare[0], occ: '1' });
+    else if (bare.length) unread.push(...bare);
     if (unread.length) notes.push(`Couldn't read ${unread.join(', ')} in the site occupancies of ${site} (write each as an element and its occupancy, e.g. Al.15).`);
     if (species.length) sites.set(site.replace(/[*:]+$/, ''), species);
   }
@@ -1194,11 +1230,17 @@ if (typeof document !== 'undefined' && document.getElementById('tableToAmcSectio
     tableLocalityInput: 'locality',
     tableCodeInput: 'code',
   };
+  // A new record is given its code when it is saved, so its header has no code line yet.
+  const isNewRecord = () => field('tableNewRecordToggle').checked;
+  // Spaces pasted along with the text (doubled, or at a line's ends) are dropped.
   const headerText = () => {
     const fields = {};
-    for (const [id, key] of Object.entries(HEADER_FIELDS)) fields[key] = normalizeMinusSigns(field(id).value);
+    for (const [id, key] of Object.entries(HEADER_FIELDS)) {
+      fields[key] = normalizeMinusSigns(field(id).value).split('\n').map(line => line.replace(/\s+/g, ' ').trim()).join('\n');
+    }
+    if (isNewRecord()) fields.code = '';
     if (!Object.values(fields).some(v => v.trim())) return '';
-    return amcHeaderLines(fields).flatMap(line => wrapText(toAscii(line), 80)).join('\n');
+    return wrapHeaderLines(amcHeaderLines(fields)).join('\n');
   };
 
   // Once the output is edited by hand (its Edit button, set up in app.js),
@@ -1275,12 +1317,65 @@ if (typeof document !== 'undefined' && document.getElementById('tableToAmcSectio
     }
   };
 
-  // The ideal formula of the record's IMA mineral, shown (not editable) by the name.
-  const showIdealFormula = () => {
-    const box = field('tableIdealFormula');
-    const ideal = typeof imaIdealFormula === 'function' && typeof currentApiRecord !== 'undefined' ? imaIdealFormula(currentApiRecord) : '';
-    box.hidden = !ideal;
-    box.textContent = ideal ? `IMA ideal formula: ${sanitizeCitationText(ideal)}` : '';
+  // --- Name: the IMA minerals ---
+  // The Name box lists the IMA minerals (any other name can be typed, for a record that isn't
+  // one). The list is fetched the first time the box is used. A new record is linked to the IMA
+  // mineral of its name, which the hint under the box says.
+  let minerals = null;
+  let mineralsRequest = null;
+  const loadMinerals = () => {
+    if (mineralsRequest || typeof fetchMineralList !== 'function') return mineralsRequest;
+    mineralsRequest = fetchMineralList().then(data => {
+      minerals = new Map((data.minerals || []).map(m => [m.name.trim().toLowerCase(), m.name]));
+      const list = field('tableMineralList');
+      list.replaceChildren(...(data.minerals || []).map(m => new Option(m.name)));
+      showNameHint();
+    }).catch(err => {
+      mineralsRequest = null;
+      field('tableNameHint').textContent = `Couldn't load the IMA mineral list: ${err.message}`;
+    });
+    return mineralsRequest;
+  };
+  const imaMineral = () => minerals && minerals.get(field('tableNameInput').value.trim().toLowerCase());
+  const showNameHint = () => {
+    const hint = field('tableNameHint');
+    const name = field('tableNameInput').value.trim();
+    if (!minerals || !name) { hint.textContent = ''; return; }
+    hint.textContent = imaMineral()
+      ? `${imaMineral()} is an IMA mineral: a new record is linked to it.`
+      : 'Not an IMA mineral name: a new record is saved without a link to a mineral.';
+  };
+
+  // --- Reference: looked up by its Reference ID ---
+  // The ID fills Authors, Journal and Title from the reference's Bibliography record, and a
+  // new record is linked to that reference.
+  let referenceRequest = 0;
+  const lookUpReference = async () => {
+    const id = field('tableReferenceIdInput').value.trim();
+    const status = field('tableReferenceStatus');
+    if (!id) { status.textContent = ''; return; }
+    if (!/^\d+$/.test(id)) { status.textContent = 'The Reference ID is a number, e.g. 26357.'; return; }
+    const request = ++referenceRequest;
+    status.textContent = 'Looking it up...';
+    try {
+      const { record } = await fetchReference(id);
+      if (request !== referenceRequest) return;
+      const fields = amcHeaderFields({ blockName: '', tags: {}, loops: [], blocks: [] }, { fields: [], records: [record] }, '');
+      for (const [id2, key] of [['tableAuthorsInput', 'authors'], ['tableJournalInput', 'journal'], ['tableTitleInput', 'title']]) {
+        field(id2).value = toAscii(fields[key] || '');
+        autoSizeTextarea(field(id2));
+      }
+      status.textContent = `Reference ${id}: Authors, Journal and Title are filled from it.${isNewRecord() ? ' The new record is linked to it when it is saved.' : ''}`;
+      convertPaperTables();
+    } catch (err) {
+      if (request === referenceRequest) status.textContent = err.message;
+    }
+  };
+
+  // The record's own Reference ID, from its Bibliography record.
+  const recordReferenceId = apiRecord => {
+    const bibliography = typeof findRecordByDatabaseUuid === 'function' ? findRecordByDatabaseUuid(apiRecord, CITATION_DATABASE_UUID) : null;
+    return (bibliography && getApiField(bibliography, 'Reference ID')) || '';
   };
 
   // Before any atoms are pasted, the header and cell lines on their own, so
@@ -1296,9 +1391,29 @@ if (typeof document !== 'undefined' && document.getElementById('tableToAmcSectio
 
   let mainGrid = null;
   let anisoGrid = null;
+  let lastDatasetCount = 0;
 
+  // A reason Save as new record couldn't go ahead is cleared by the next edit.
+  let saveProblemShown = false;
+
+  // Send to AMC File, for rewriting the record the page was opened with (?UUID=): usable
+  // with New record unticked and at least one dataset in the output.
+  const updateSendTableBtn = () => {
+    const datasets = handEdited
+      ? field('tableToAmcOutput').value.split('\n').filter(line => /^\s*(\d[\d.]*\s+){6}\S+\s*$/.test(line)).length
+      : lastDatasetCount;
+    field('sendTableToAmcBtn').disabled = !recordId || isNewRecord() || datasets < 1;
+  };
   const convertPaperTables = () => {
+    convertPaperTablesNow();
+    updateSendTableBtn();
+  };
+  const convertPaperTablesNow = () => {
     const output = field('tableToAmcOutput');
+    if (saveProblemShown) {
+      field('tableSaveStatus').replaceChildren();
+      saveProblemShown = false;
+    }
     showCellChecks();
     if (handEdited) {
       showStatus(HAND_EDITED_NOTE);
@@ -1308,6 +1423,7 @@ if (typeof document !== 'undefined' && document.getElementById('tableToAmcSectio
     // Every AMC atom has x, y and z, so none can be left out; reading the
     // table without one would slide the next column's values into its place.
     const missingAxes = mainGrid.choices.length ? ['x', 'y', 'z'].filter(k => !mainGrid.choices.includes(k)) : [];
+    lastDatasetCount = 0;
     if (!tableText.trim() || missingAxes.length) {
       const preview = headerAndCellPreview();
       output.value = preview ? toAscii(`${preview}\n`) : '';
@@ -1332,8 +1448,8 @@ if (typeof document !== 'undefined' && document.getElementById('tableToAmcSectio
         cellText: field('tableCellInput').value,
         siteText: field('tableSiteInput').value,
         headerText: headerText(),
-        idealFormula: typeof imaIdealFormula === 'function' && typeof currentApiRecord !== 'undefined' ? imaIdealFormula(currentApiRecord) : undefined,
       });
+      lastDatasetCount = count;
       output.value = toAscii(text);
       showFormulas(formulas);
       const duplicates = [['atom table', mainGrid], ['anisotropic table', anisoGrid]]
@@ -1368,27 +1484,128 @@ if (typeof document !== 'undefined' && document.getElementById('tableToAmcSectio
 
   const filled = {};
   document.addEventListener('amcheaderchange', () => {
-    showIdealFormula();
     if (typeof currentApiRecord === 'undefined' || !currentApiRecord) return;
     let fields;
     try {
       fields = amcHeaderFields(currentCifData || { blockName: '', tags: {}, loops: [], blocks: [] }, currentApiRecord, currentFileName);
     } catch (err) { return; }
     if (fields.name === 'No Name Found') fields.name = '';
-    for (const [id, key] of Object.entries(HEADER_FIELDS)) {
+    fields.referenceId = recordReferenceId(currentApiRecord);
+    for (const [id, key] of [...Object.entries(HEADER_FIELDS), ['tableReferenceIdInput', 'referenceId']]) {
       const box = field(id);
       if (fields[key] === undefined || (box.value.trim() && box.value !== filled[id])) continue;
       box.value = filled[id] = toAscii(fields[key]);
     }
+    showNameHint();
     convertPaperTables();
   });
 
   [...Object.keys(HEADER_FIELDS), 'tableCellInput', 'tableSiteInput', 'tableXyzPower', 'tableIsoPower', 'tableAnisoPower', 'tableHexagonal']
     .forEach(id => field(id).addEventListener('input', convertPaperTables));
+  field('tableNameInput').addEventListener('focus', loadMinerals);
+  field('tableNameInput').addEventListener('input', showNameHint);
+  field('tableReferenceLookupBtn').addEventListener('click', lookUpReference);
+  field('tableReferenceIdInput').addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); lookUpReference(); }
+  });
+  field('tableReferenceIdInput').addEventListener('input', () => { field('tableReferenceStatus').textContent = ''; });
+
+  // --- AMCSD code and saving as a new record ---
+  // "New record" leaves the code out until the record is saved: Save as new record gives it the
+  // next code then, so a record abandoned before that uses no code. Unticked, the code box holds
+  // the code of a record that has one.
+  const showNewRecord = () => {
+    const isNew = isNewRecord();
+    // A new record's code isn't known until it is saved, so the box (which may hold the code of
+    // the record the page was opened with) is hidden meanwhile.
+    field('tableCodeInput').hidden = isNew;
+    field('tableSaveBox').hidden = !isNew;
+    field('tableSendBox').hidden = isNew;
+    convertPaperTables();
+  };
+  field('tableNewRecordToggle').addEventListener('change', showNewRecord);
+
+  // The datasets in the output: from the last conversion, or its cell lines once edited by hand.
+  const outputDatasetCount = () => (handEdited
+    ? field('tableToAmcOutput').value.split('\n').filter(line => /^\s*(\d[\d.]*\s+){6}\S+\s*$/.test(line)).length
+    : lastDatasetCount);
+
+  const saveStatus = (message, link) => {
+    const status = field('tableSaveStatus');
+    status.replaceChildren(message);
+    if (link) {
+      const a = document.createElement('a');
+      a.href = link.href;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = link.text;
+      status.append(' ', a);
+    }
+  };
+
+  field('saveTableToAmcRecordBtn').addEventListener('click', async () => {
+    const output = field('tableToAmcOutput');
+    const text = output.value;
+    const name = field('tableNameInput').value.replace(/\s+/g, ' ').trim();
+    const referenceId = field('tableReferenceIdInput').value.trim();
+    const problem = !text.trim() ? 'There is no AMC file to save yet.'
+      : !name ? 'Fill in the Name first.'
+      : text.includes(PAPER_CELL_PLACEHOLDER) ? 'Fill in the cell parameters and space group first.'
+      : outputDatasetCount() !== 1 ? 'A new record takes one dataset; the AMC has ' + outputDatasetCount() + '.'
+      : referenceId && !/^\d+$/.test(referenceId) ? 'The Reference ID is a number, e.g. 26357.'
+      : '';
+    if (problem) {
+      saveStatus(problem);
+      saveProblemShown = true;
+      return;
+    }
+    await loadMinerals();
+    const mineral = imaMineral();
+    const makePublic = !field('tableKeepPrivate').checked;
+    const summary = [
+      `Save ${name} as a new AMCSD record?`,
+      '',
+      'It gets the next AMCSD code now, with this AMC file.',
+      referenceId ? `Linked to reference ${referenceId}.` : 'No Reference ID: not linked to a reference.',
+      mineral ? `Linked to the IMA mineral ${mineral}.` : 'Not linked to an IMA mineral.',
+      makePublic ? 'Public on AMCSD at once.' : 'Private until it is made public in ODR.',
+    ].join('\n');
+    if (!window.confirm(summary)) return;
+    const button = field('saveTableToAmcRecordBtn');
+    button.disabled = true;
+    saveStatus('Saving... (this takes about half a minute)');
+    try {
+      const result = await createAmcRecord({
+        text, name, referenceId, makePublic,
+        locality: field('tableLocalityInput').value.replace(/\s+/g, ' ').trim(),
+      });
+      // The record has its code now: the form shows it, and saving again would make another record.
+      field('tableNewRecordToggle').checked = false;
+      field('tableCodeInput').value = result.code;
+      showNewRecord();
+      if (handEdited) output.value = result.text;
+      const links = [result.reference && `reference ${result.reference}`, result.mineral && `the IMA mineral ${result.mineral}`].filter(Boolean);
+      saveStatus(
+        `Saved as AMCSD ${result.code} (${result.fileName})${links.length ? `, linked to ${links.join(' and ')}` : ''}. ${result.public ? 'It is public.' : 'It is private until it is made public in ODR.'}`,
+        typeof amcsdRecordUrl === 'function' ? { href: amcsdRecordUrl(result.code), text: 'Open it in AMCSD' } : null,
+      );
+    } catch (err) {
+      saveStatus(`Not saved: ${err.message}`);
+    } finally {
+      button.disabled = false;
+    }
+  });
   field('tableToAmcOutput').addEventListener('input', () => {
     handEdited = true;
     discardButton.hidden = false;
+    updateSendTableBtn();
   });
+  setupRecordSend({
+    buttonId: 'sendTableToAmcBtn', statusId: 'sendTableToAmcStatus', outputId: 'tableToAmcOutput',
+    what: 'AMC file', label: 'AMC file', fields: 'the AMC File and the AMC File Contents text',
+    send: sendAmcFile, updateButton: updateSendTableBtn,
+  });
+  if (!recordId) field('sendTableToAmcStatus').textContent = 'Open the record with ?UUID= in the address to send its rewritten AMC to it.';
   discardButton.addEventListener('click', () => {
     handEdited = false;
     discardButton.hidden = true;
@@ -1407,5 +1624,5 @@ if (typeof document !== 'undefined' && document.getElementById('tableToAmcSectio
     link.click();
     URL.revokeObjectURL(link.href);
   });
-  showIdealFormula();
+  showNewRecord();
 }

@@ -113,13 +113,18 @@ function amcHeaderFields(data, apiRecord, fileName) {
   // Some papers have an article ID instead of pages: the citation's Pages is then the
   // end of its DOI link ("S2052520619000933" for https://doi.org/10.1107/S2052520619000933),
   // and the AMC header has the whole link, the way the published AMC files do.
+  // A reference with no pages yet (a new paper) gets the end of its DOI instead, the
+  // article number ("2600045" for https://doi.org/10.3749/2600045), not the whole link,
+  // which the database may not read as pages.
   let pages = getCitationField(apiRecord, 'Pages');
   const url = (getCitationField(apiRecord, 'URL') || '').trim();
-  if (pages && /^https?:\/\/(dx\.)?doi\.org\//i.test(url) &&
-      url.toLowerCase().endsWith('/' + pages.trim().toLowerCase())) {
-    pages = url;
-  }
   const pageFirst = getTag(data, '_journal_page_first') || '';
+  const isDoi = /^https?:\/\/(dx\.)?doi\.org\//i.test(url);
+  if (isDoi && pages && url.toLowerCase().endsWith('/' + pages.trim().toLowerCase())) {
+    pages = url;
+  } else if (isDoi && !pages && !pageFirst) {
+    pages = url.replace(/[/?#]+$/, '').split('/').pop();
+  }
   const pageLast = getTag(data, '_journal_page_last') || '';
   let journalLine = journal;
   if (volume) journalLine += ` ${volume}`;
@@ -343,7 +348,7 @@ function buildAmcHeader(data, apiRecord, fileName, newHeader = null) {
     const lines = [...amcHeaderLines({ ...fields, extra: notes[i] }), ...amcCellLines(view)];
     // Only the header lines are word-wrapped at 80 characters: the atom table is
     // fixed-width columns and must never be wrapped.
-    const wrapped = lines.flatMap(line => wrapText(toAscii(line), 80));
+    const wrapped = wrapHeaderLines(lines);
     const table = block && buildAtomTableRows(block);
     if (table) wrapped.push(...formatAmcAtomTable(table.rows, table.isoLabel));
     return wrapped;
@@ -1087,6 +1092,27 @@ async function sendAmcFile(recordUuid, text) {
   });
 }
 
+// The IMA mineral names for Paper Table -> AMC's Name list, as { minerals: [{ name, uuid }] }.
+async function fetchMineralList() {
+  return fetchFromProxy('api/minerals');
+}
+
+// The Bibliography record with this Reference ID, as { referenceId, record }.
+async function fetchReference(referenceId) {
+  return fetchFromProxy(`api/reference/${encodeURIComponent(referenceId)}`);
+}
+
+// Saves an AMC file of one dataset as a new AMCSD record (server.js /api/new-amc-record),
+// which gives it the next AMCSD code and links it to the reference and IMA mineral:
+// { recordUuid, code, fileName, text, reference, mineral, public }.
+async function createAmcRecord({ text, name, referenceId, locality, makePublic }) {
+  return fetchFromProxy('api/new-amc-record', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, name, referenceId, locality, makePublic }),
+  });
+}
+
 async function fetchFromProxy(url, options) {
   const res = await rateLimitedFetch(url, options);
   if (!res.ok) {
@@ -1319,6 +1345,12 @@ document.getElementById('sendGMatrixBtn').addEventListener('click', () => {
     databaseCode: currentDatabaseCode(),
   }));
 });
+
+// Header lines (amcHeaderLines' order) word-wrapped at 80 characters, except the journal line
+// (the third), which AMC files keep whole even when a DOI link makes it longer.
+function wrapHeaderLines(lines) {
+  return lines.flatMap((line, i) => (i === 2 ? [toAscii(line)] : wrapText(toAscii(line), 80)));
+}
 
 function wrapText(text, maxWidth) {
   const words = text.split(' ');
