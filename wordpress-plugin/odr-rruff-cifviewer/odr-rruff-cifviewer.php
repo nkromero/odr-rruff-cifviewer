@@ -2,7 +2,7 @@
 /**
  * Plugin Name: ODR RRUFF CIF Viewer
  * Description: Reads a CIF and creates the AMC header
- * Version: 1.5.6
+ * Version: 1.5.7
  * Author: Nathan
  */
 
@@ -10,7 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'CIF_VIEWER_VERSION', '1.5.6' );
+define( 'CIF_VIEWER_VERSION', '1.5.7' );
 define( 'CIF_VIEWER_URL', plugin_dir_url( __FILE__ ) );
 define( 'CIF_VIEWER_TOKEN_URL', 'https://www.rruff.net/odr_rruff/api/v4/token' );
 define( 'CIF_VIEWER_RECORD_URL', 'https://www.rruff.net/odr_rruff/api/v4/dataset/record/' );
@@ -471,19 +471,27 @@ function cif_viewer_rest_record_file( WP_REST_Request $request, $kind ) {
 	if ( is_wp_error( $record ) ) {
 		return $record;
 	}
-	$template   = null;
-	$file_field = cif_viewer_minimal_cif_field( $record, $k['file_field'], $template );
+	list( $token, $token_source ) = cif_viewer_api_token();
+	if ( '' === $token ) {
+		return cif_viewer_rest_error( 'The server could not get an API token.', cif_viewer_token_error(), 500 );
+	}
+	$result = cif_viewer_put_record_file( $kind, $record, $text, $token, $token_source );
+	return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+}
+
+// Puts the text into the record (fetched just before) as a file and as text: see
+// cif_viewer_rest_record_file. Returns { replaced, fileName, removed, length } or a WP_Error.
+function cif_viewer_put_record_file( $kind, $record, $text, $token, $token_source ) {
+	$k           = cif_viewer_record_file_kinds()[ $kind ];
+	$record_uuid = $record['record_uuid'];
+	$template    = null;
+	$file_field  = cif_viewer_minimal_cif_field( $record, $k['file_field'], $template );
 	if ( is_wp_error( $file_field ) ) {
 		return $file_field;
 	}
 	$text_field = cif_viewer_minimal_cif_field( $record, $k['text_field'], $template );
 	if ( is_wp_error( $text_field ) ) {
 		return $text_field;
-	}
-
-	list( $token, $token_source ) = cif_viewer_api_token();
-	if ( '' === $token ) {
-		return cif_viewer_rest_error( 'The server could not get an API token.', cif_viewer_token_error(), 500 );
 	}
 
 	// The file.
@@ -568,13 +576,400 @@ function cif_viewer_rest_record_file( WP_REST_Request $request, $kind ) {
 	if ( null === $stored || $normalize( $stored ) !== $normalize( $text ) ) {
 		return cif_viewer_rest_error( 'The file was sent, but the ' . $k['text_field'] . ' ODR stored is not the ' . $k['what'] . ' that was sent.', '', 502 );
 	}
-	return rest_ensure_response(
+	return array(
+		'replaced' => $replaced,
+		'fileName' => $file_name,
+		'removed'  => $removed,
+		'length'   => strlen( $text ),
+	);
+}
+
+// --- A new AMCSD record from Paper Table -> AMC ---
+// The databases a new AMCSD record is made in and linked to: the AMCSD records (named by their
+// code), the Bibliography (named by Reference ID) and the IMA minerals (named by the mineral).
+define( 'CIF_VIEWER_AMCSD_DATABASE_UUID', 'bf04d8bf310bcf7a1126d2f042c6' );
+define( 'CIF_VIEWER_BIBLIOGRAPHY_DATABASE_UUID', 'e7e7e1706e6163550eb03129883a' );
+define( 'CIF_VIEWER_IMA_DATABASE_UUID', '8737e9e4212f5eac3703aeeb5cae' );
+
+// A database's records as array( array( uuid, name ) ), every one of them (a limit of 0). The
+// Bibliography and IMA lists are kept for a day ($max_age); 0 reads the list now (the AMCSD
+// codes, read when a code is given out).
+function cif_viewer_record_list( $database_uuid, $max_age = DAY_IN_SECONDS ) {
+	$key    = 'cif_viewer_list_' . $database_uuid;
+	$stored = $max_age > 0 ? get_transient( $key ) : false;
+	if ( is_array( $stored ) && time() - $stored['time'] < $max_age ) {
+		return $stored['records'];
+	}
+	$data = cif_viewer_api_get( CIF_VIEWER_API_BASE . '/search/database/' . rawurlencode( $database_uuid ) . '/records/0/0.json' );
+	if ( is_wp_error( $data ) ) {
+		return $data;
+	}
+	$records = array();
+	foreach ( isset( $data['records'] ) ? $data['records'] : array() as $r ) {
+		$records[] = array( (string) $r['unique_id'], (string) $r['record_name'] );
+	}
+	if ( CIF_VIEWER_AMCSD_DATABASE_UUID !== $database_uuid ) {
+		set_transient( $key, array( 'time' => time(), 'records' => $records ), DAY_IN_SECONDS );
+	}
+	return $records;
+}
+
+// The IMA mineral names for the Name box's list, as { minerals: [{ name, uuid }] }.
+function cif_viewer_rest_minerals() {
+	$records = cif_viewer_record_list( CIF_VIEWER_IMA_DATABASE_UUID );
+	if ( is_wp_error( $records ) ) {
+		return $records;
+	}
+	$minerals = array();
+	foreach ( $records as $r ) {
+		if ( '' !== $r[1] ) {
+			$minerals[] = array( 'name' => $r[1], 'uuid' => $r[0] );
+		}
+	}
+	usort(
+		$minerals,
+		function ( $a, $b ) {
+			return strcasecmp( $a['name'], $b['name'] );
+		}
+	);
+	return rest_ensure_response( array( 'minerals' => $minerals ) );
+}
+
+// The IMA mineral record of this name (case ignored), null when there is none.
+function cif_viewer_find_mineral( $name ) {
+	$wanted = strtolower( trim( (string) $name ) );
+	$records = cif_viewer_record_list( CIF_VIEWER_IMA_DATABASE_UUID );
+	if ( is_wp_error( $records ) ) {
+		return $records;
+	}
+	foreach ( $records as $r ) {
+		if ( '' !== $wanted && strtolower( trim( $r[1] ) ) === $wanted ) {
+			return $r;
+		}
+	}
+	return null;
+}
+
+// The Bibliography record with this Reference ID, null when there is none. A reference added
+// since the list was read is found by reading it again (at most once a minute).
+function cif_viewer_find_reference( $reference_id ) {
+	foreach ( array( DAY_IN_SECONDS, MINUTE_IN_SECONDS ) as $max_age ) {
+		$records = cif_viewer_record_list( CIF_VIEWER_BIBLIOGRAPHY_DATABASE_UUID, $max_age );
+		if ( is_wp_error( $records ) ) {
+			return $records;
+		}
+		foreach ( $records as $r ) {
+			if ( (string) $reference_id === $r[1] ) {
+				return $r;
+			}
+		}
+	}
+	return null;
+}
+
+// A reference's Bibliography record, as { referenceId, record }.
+function cif_viewer_rest_reference( WP_REST_Request $request ) {
+	$id    = (string) $request['id'];
+	$found = cif_viewer_find_reference( $id );
+	if ( is_wp_error( $found ) ) {
+		return $found;
+	}
+	if ( null === $found ) {
+		return new WP_Error( 'cif_viewer_record', 'No reference with the ID ' . $id . '.', array( 'status' => 404 ) );
+	}
+	$record = cif_viewer_api_get( CIF_VIEWER_RECORD_URL . rawurlencode( $found[0] ) );
+	return is_wp_error( $record ) ? $record : rest_ensure_response( array( 'referenceId' => $id, 'record' => $record ) );
+}
+
+// The AMC's cell line: a b c alpha beta gamma and the space group.
+define( 'CIF_VIEWER_AMC_CELL_LINE_RE', '/^\s*(\d[\d.]*)\s+(\d[\d.]*)\s+(\d[\d.]*)\s+(\d[\d.]*)\s+(\d[\d.]*)\s+(\d[\d.]*)\s+(\S+)\s*$/' );
+
+// The AMC text with this code in its _database_code_amcsd line, which goes just before the cell
+// line when the text has none.
+function cif_viewer_with_amcsd_code( $text, $code ) {
+	$line = '_database_code_amcsd ' . $code;
+	if ( preg_match( '/^_database_code_amcsd\b.*$/m', $text ) ) {
+		return preg_replace( '/^_database_code_amcsd\b.*$/m', $line, $text, 1 );
+	}
+	$lines = explode( "\n", $text );
+	foreach ( $lines as $i => $l ) {
+		if ( preg_match( CIF_VIEWER_AMC_CELL_LINE_RE, $l ) ) {
+			array_splice( $lines, $i, 0, array( $line ) );
+			break;
+		}
+	}
+	return implode( "\n", $lines );
+}
+
+// The next AMCSD code: one more than the highest any record has, seven digits.
+function cif_viewer_next_amcsd_code() {
+	$records = cif_viewer_record_list( CIF_VIEWER_AMCSD_DATABASE_UUID, 0 );
+	if ( is_wp_error( $records ) ) {
+		return $records;
+	}
+	$highest = 0;
+	foreach ( $records as $r ) {
+		if ( preg_match( '/^\d+$/', $r[1] ) ) {
+			$highest = max( $highest, (int) $r[1] );
+		}
+	}
+	return str_pad( (string) ( $highest + 1 ), 7, '0', STR_PAD_LEFT );
+}
+
+// A save makes a dozen or more API calls; they are spaced a second apart, like the viewer's own.
+function cif_viewer_api_pause() {
+	static $last = 0.0;
+	$wait = $last + 1.0 - microtime( true );
+	if ( $wait > 0 ) {
+		usleep( (int) ( $wait * 1000000 ) );
+	}
+	$last = microtime( true );
+}
+
+// Sets one text field of a record and checks what ODR stored; returns the updated record.
+function cif_viewer_set_record_value( $record_uuid, $field, $value, $token, $token_source ) {
+	cif_viewer_api_pause();
+	$updated = cif_viewer_api_write(
+		CIF_VIEWER_API_BASE . '/record/' . rawurlencode( $record_uuid ) . '/' . rawurlencode( $field['field_uuid'] ) . '/value',
+		'POST',
+		array( 'Content-Type' => 'application/json' ),
+		wp_json_encode( array( 'value' => $value ) ),
+		$token,
+		$token_source
+	);
+	if ( is_wp_error( $updated ) ) {
+		return $updated;
+	}
+	foreach ( isset( $updated['fields'] ) ? $updated['fields'] : array() as $f ) {
+		if ( $f['field_uuid'] === $field['field_uuid'] && isset( $f['value'] ) && trim( (string) $f['value'] ) === trim( (string) $value ) ) {
+			return $updated;
+		}
+	}
+	return cif_viewer_rest_error( "ODR didn't store " . ( isset( $field['field_name'] ) ? $field['field_name'] : 'a field' ) . ' as sent.', '', 502 );
+}
+
+// Makes a new AMCSD record for an AMC file of one dataset (Paper Table -> AMC, Save as a new
+// record), for admins only: the next AMCSD code is given out only now, so a record abandoned
+// before saving uses none. The record is made, linked to the reference (by Reference ID) and the
+// IMA mineral of that name (when there is one), its code, name, locality, cell and space group
+// are set, and the AMC (with its _database_code_amcsd line) goes in as the AMC File and AMC File
+// Contents (cif_viewer_rest_record_file). Another record given the same code meanwhile is found
+// by reading the codes again once it is set, and the code moved on. One save runs at a time, and
+// if a step fails the new record is deleted again, so nothing is left half made.
+function cif_viewer_rest_new_amc_record( WP_REST_Request $request ) {
+	$text         = str_replace( "\r\n", "\n", (string) $request->get_param( 'text' ) );
+	$name         = trim( (string) $request->get_param( 'name' ) );
+	$reference_id = trim( (string) $request->get_param( 'referenceId' ) );
+	$locality     = trim( (string) $request->get_param( 'locality' ) );
+	$make_public  = (bool) $request->get_param( 'makePublic' );
+	if ( '' === trim( $text ) ) {
+		return cif_viewer_rest_error( 'There is no AMC file to save.', '', 400 );
+	}
+	if ( strlen( $text ) > 2 * MB_IN_BYTES ) {
+		return cif_viewer_rest_error( 'The AMC file is too large to send.', '', 413 );
+	}
+	$cell_lines = preg_grep( CIF_VIEWER_AMC_CELL_LINE_RE, explode( "\n", $text ) );
+	if ( 1 !== count( $cell_lines ) ) {
+		return cif_viewer_rest_error( $cell_lines ? 'The AMC has more than one dataset; a new record takes one.' : 'The AMC has no cell line (a b c alpha beta gamma space group).', '', 400 );
+	}
+	if ( '' === $name ) {
+		$name = trim( strtok( $text, "\n" ) );
+	}
+	if ( '' === $name ) {
+		return cif_viewer_rest_error( 'The record needs a name.', '', 400 );
+	}
+	if ( '' !== $reference_id && ! preg_match( '/^\d+$/', $reference_id ) ) {
+		return cif_viewer_rest_error( 'The Reference ID is a number.', '', 400 );
+	}
+
+	if ( get_transient( 'cif_viewer_new_record_lock' ) ) {
+		return cif_viewer_rest_error( 'Another new record is being saved; try again in a minute.', '', 409 );
+	}
+	set_transient( 'cif_viewer_new_record_lock', 1, 3 * MINUTE_IN_SECONDS );
+	if ( function_exists( 'set_time_limit' ) ) {
+		@set_time_limit( 180 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	}
+	$result = cif_viewer_new_amc_record( $text, $name, $reference_id, $locality, $make_public );
+	delete_transient( 'cif_viewer_new_record_lock' );
+	return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+}
+
+function cif_viewer_new_amc_record( $text, $name, $reference_id, $locality, $make_public ) {
+	// Everything that is only looked up comes first, so a mistake there makes no record.
+	$reference = '' !== $reference_id ? cif_viewer_find_reference( $reference_id ) : null;
+	if ( is_wp_error( $reference ) ) {
+		return $reference;
+	}
+	if ( '' !== $reference_id && null === $reference ) {
+		return cif_viewer_rest_error( 'No reference with the ID ' . $reference_id . '.', '', 400 );
+	}
+	$mineral = cif_viewer_find_mineral( $name );
+	if ( is_wp_error( $mineral ) ) {
+		return $mineral;
+	}
+	list( $token, $token_source ) = cif_viewer_api_token();
+	if ( '' === $token ) {
+		return cif_viewer_rest_error( 'The server could not get an API token.', cif_viewer_token_error(), 500 );
+	}
+
+	// POST dataset/<uuid>/record answers with a redirect to dataset/record/<new uuid>, which is
+	// read without following it. With public_date the record is public at once (the API default
+	// is private).
+	cif_viewer_api_pause();
+	$res = wp_remote_post(
+		CIF_VIEWER_API_BASE . '/dataset/' . CIF_VIEWER_AMCSD_DATABASE_UUID . '/record',
 		array(
-			'replaced' => $replaced,
-			'fileName' => $file_name,
-			'removed'  => $removed,
-			'length'   => strlen( $text ),
+			'headers'     => array( 'Authorization' => 'Bearer ' . $token ),
+			'body'        => $make_public ? array( 'public_date' => gmdate( 'Y-m-d H:i:s' ) ) : array(),
+			'redirection' => 0,
+			'timeout'     => 30,
 		)
+	);
+	if ( is_wp_error( $res ) ) {
+		return cif_viewer_rest_error( 'The request to the API failed.', $res->get_error_message(), 502 );
+	}
+	$location = (string) wp_remote_retrieve_header( $res, 'location' );
+	if ( ! preg_match( '#dataset/record/(\w+)#', $location, $m ) ) {
+		$code = wp_remote_retrieve_response_code( $res );
+		return cif_viewer_rest_error( 'POST /dataset/record failed: ' . $code . '.', substr( wp_remote_retrieve_body( $res ), 0, 300 ), 403 === $code ? 403 : 502 );
+	}
+	$record_uuid = $m[1];
+
+	$cell_lines = array_values( preg_grep( CIF_VIEWER_AMC_CELL_LINE_RE, explode( "\n", $text ) ) );
+	$result     = cif_viewer_fill_amc_record( $record_uuid, $text, $name, $reference_id, $reference, $mineral, $locality, $cell_lines[0], $token, $token_source );
+	if ( is_wp_error( $result ) ) {
+		// Nothing half made is left behind.
+		cif_viewer_api_pause();
+		$deleted = cif_viewer_api_write( CIF_VIEWER_API_BASE . '/record/' . rawurlencode( $record_uuid ), 'DELETE', array(), null, $token, $token_source );
+		$note    = is_wp_error( $deleted )
+			? ' The new record (' . $record_uuid . ') could not be deleted again.'
+			: ' The new record was deleted again, so nothing was saved.';
+		$data    = $result->get_error_data();
+		return new WP_Error( 'cif_viewer_record', $result->get_error_message() . $note, $data );
+	}
+	$result['public'] = $make_public;
+	return $result;
+}
+
+// Links, codes and fills the new record (see cif_viewer_rest_new_amc_record).
+function cif_viewer_fill_amc_record( $record_uuid, $text, $name, $reference_id, $reference, $mineral, $locality, $cell_line, $token, $token_source ) {
+	$links = array();
+	if ( $reference ) {
+		$links[] = array( 'database_uuid' => CIF_VIEWER_BIBLIOGRAPHY_DATABASE_UUID, 'record_uuid' => $reference[0] );
+	}
+	if ( $mineral ) {
+		$links[] = array( 'database_uuid' => CIF_VIEWER_IMA_DATABASE_UUID, 'record_uuid' => $mineral[0] );
+	}
+	if ( $links ) {
+		cif_viewer_api_pause();
+		$linked = cif_viewer_api_write(
+			CIF_VIEWER_API_BASE . '/dataset/record',
+			'POST',
+			array( 'Content-Type' => 'application/json' ),
+			wp_json_encode( array( 'record_uuid' => $record_uuid, 'database_uuid' => CIF_VIEWER_AMCSD_DATABASE_UUID, 'records' => $links ) ),
+			$token,
+			$token_source
+		);
+		if ( is_wp_error( $linked ) ) {
+			return $linked;
+		}
+		$linked_uuids = array_column( isset( $linked['records'] ) ? $linked['records'] : array(), 'record_uuid' );
+		foreach ( $links as $l ) {
+			if ( ! in_array( $l['record_uuid'], $linked_uuids, true ) ) {
+				return cif_viewer_rest_error( 'ODR did not link the record to its reference and mineral.', '', 502 );
+			}
+		}
+	}
+
+	cif_viewer_api_pause();
+	$record = cif_viewer_api_get( CIF_VIEWER_RECORD_URL . rawurlencode( $record_uuid ) );
+	if ( is_wp_error( $record ) ) {
+		return $record;
+	}
+	$template = null;
+	$field    = function ( $field_name, $required ) use ( &$record, &$template ) {
+		$f = cif_viewer_minimal_cif_field( $record, $field_name, $template );
+		if ( is_wp_error( $f ) ) {
+			return $required ? $f : null;
+		}
+		$f['field_name'] = $field_name;
+		return $f;
+	};
+	$code_field = $field( 'database_code_amcsd', true );
+	if ( is_wp_error( $code_field ) ) {
+		return $code_field;
+	}
+
+	// The code, moved on if another record took the same one meanwhile.
+	for ( $attempt = 0; ; $attempt++ ) {
+		cif_viewer_api_pause();
+		$code = cif_viewer_next_amcsd_code();
+		if ( is_wp_error( $code ) ) {
+			return $code;
+		}
+		$record = cif_viewer_set_record_value( $record_uuid, $code_field, $code, $token, $token_source );
+		if ( is_wp_error( $record ) ) {
+			return $record;
+		}
+		cif_viewer_api_pause();
+		$codes = cif_viewer_record_list( CIF_VIEWER_AMCSD_DATABASE_UUID, 0 );
+		if ( is_wp_error( $codes ) ) {
+			return $codes;
+		}
+		$taken = false;
+		foreach ( $codes as $r ) {
+			if ( $code === $r[1] && $record_uuid !== $r[0] ) {
+				$taken = true;
+			}
+		}
+		if ( ! $taken ) {
+			break;
+		}
+		if ( 2 === $attempt ) {
+			return cif_viewer_rest_error( 'Another record took the code ' . $code . '; try again.', '', 409 );
+		}
+	}
+
+	$cell   = preg_split( '/\s+/', trim( $cell_line ) );
+	$values = array(
+		array( 'Mineral', $name, true ),
+		array( 'Locality', $locality, false ),
+		array( 'a', $cell[0], false ),
+		array( 'b', $cell[1], false ),
+		array( 'c', $cell[2], false ),
+		array( 'alpha', $cell[3], false ),
+		array( 'beta', $cell[4], false ),
+		array( 'gamma', $cell[5], false ),
+		array( 'Space Group', ltrim( $cell[6], '*' ), false ),
+	);
+	foreach ( $values as $v ) {
+		if ( '' === $v[1] ) {
+			continue;
+		}
+		$f = $field( $v[0], $v[2] );
+		if ( is_wp_error( $f ) ) {
+			return $f;
+		}
+		if ( $f ) {
+			$record = cif_viewer_set_record_value( $record_uuid, $f, $v[1], $token, $token_source );
+			if ( is_wp_error( $record ) ) {
+				return $record;
+			}
+		}
+	}
+
+	$amc  = cif_viewer_with_amcsd_code( $text, $code );
+	$file = cif_viewer_put_record_file( 'amc-file', $record, $amc, $token, $token_source );
+	if ( is_wp_error( $file ) ) {
+		return $file;
+	}
+	return array(
+		'recordUuid' => $record_uuid,
+		'code'       => $code,
+		'fileName'   => $file['fileName'],
+		'text'       => $amc,
+		'reference'  => $reference ? $reference_id : '',
+		'mineral'    => $mineral ? $mineral[1] : '',
 	);
 }
 
@@ -693,6 +1088,36 @@ function cif_viewer_register_rest_routes() {
 	);
 	register_rest_route(
 		'odr-rruff-cifviewer/v1',
+		'/minerals',
+		array(
+			'methods'             => 'GET',
+			'callback'            => 'cif_viewer_rest_minerals',
+			'permission_callback' => '__return_true',
+		)
+	);
+	register_rest_route(
+		'odr-rruff-cifviewer/v1',
+		'/reference/(?P<id>\d{1,12})',
+		array(
+			'methods'             => 'GET',
+			'callback'            => 'cif_viewer_rest_reference',
+			'permission_callback' => '__return_true',
+		)
+	);
+	register_rest_route(
+		'odr-rruff-cifviewer/v1',
+		'/new-amc-record',
+		array(
+			'methods'             => 'POST',
+			'callback'            => 'cif_viewer_rest_new_amc_record',
+			// Writes to the database, so only admins, like amc-file.
+			'permission_callback' => function () {
+				return current_user_can( 'manage_options' );
+			},
+		)
+	);
+	register_rest_route(
+		'odr-rruff-cifviewer/v1',
 		'/symmetry',
 		array(
 			'methods'             => 'GET',
@@ -798,6 +1223,9 @@ function cif_viewer_shortcode() {
 		'fileProxyUrl'   => rest_url( 'odr-rruff-cifviewer/v1/file/' ),
 		'minimalCifUrl'  => rest_url( 'odr-rruff-cifviewer/v1/minimal-cif' ),
 		'amcFileUrl'     => rest_url( 'odr-rruff-cifviewer/v1/amc-file' ),
+		'mineralsUrl'    => rest_url( 'odr-rruff-cifviewer/v1/minerals' ),
+		'referenceUrl'   => rest_url( 'odr-rruff-cifviewer/v1/reference/' ),
+		'newAmcRecordUrl' => rest_url( 'odr-rruff-cifviewer/v1/new-amc-record' ),
 		'restNonce'      => wp_create_nonce( 'wp_rest' ),
 		// The metrics view's data (scripts/metrics.js), put in the plugin's data/ folder.
 		'metricsUrl'     => CIF_VIEWER_URL . 'data/metrics.json',
@@ -853,7 +1281,7 @@ function cif_viewer_shortcode() {
 					<textarea id="amcHeaderOutput" readonly rows="1"></textarea>
 					<button id="copyHeaderBtn" class="cif-viewer-btn" type="button">Copy</button>
 					<button id="editHeaderBtn" data-edits="amcHeaderOutput" class="cif-viewer-btn" type="button">Edit</button>
-					<button id="sendHeaderBtn" class="cif-viewer-btn" type="button" disabled>Send</button>
+					<button id="sendHeaderBtn" class="cif-viewer-btn" type="button" disabled>Send to AMC File</button>
 					<div id="sendHeaderStatus"></div>
 				</div>
 
@@ -876,7 +1304,7 @@ function cif_viewer_shortcode() {
 					<button id="copyAmcToCifBtn" class="cif-viewer-btn" type="button">Copy</button>
 					<button id="editAmcToCifBtn" data-edits="amcToCifOutput" class="cif-viewer-btn" type="button">Edit</button>
 					<textarea id="amcToCifOutput" readonly rows="1"></textarea>
-					<button id="sendAmcToCifBtn" class="cif-viewer-btn" type="button" disabled>Send</button>
+					<button id="sendAmcToCifBtn" class="cif-viewer-btn" type="button" disabled>Send to Minimal CIF</button>
 					<div id="sendAmcToCifStatus"></div>
 				</div>
 
@@ -895,16 +1323,23 @@ function cif_viewer_shortcode() {
 
 				<div id="tableToAmcSection">
 					<h3>Paper Table &rarr; AMC</h3>
-					<p class="table-intro">Fill in the fields from top to bottom, in the order they go into the AMC file, which is built below as you type. Fields are filled from the record loaded with ?UUID=; they only make the AMC text here and change nothing in the record.</p>
+					<p class="table-intro">Fill in the fields from top to bottom, in the order they go into the AMC file, which is built below as you type. Fields are filled from the record loaded with ?UUID=, and change nothing in it. Save as new record, below the AMC, puts the AMC into a new AMCSD record.</p>
 
 					<div class="table-card">
 						<div class="table-card-head"><label for="tableNameInput">Name</label></div>
-						<input type="text" id="tableNameInput" spellcheck="false" placeholder="Mineral or chemical name">
-						<p id="tableIdealFormula" class="table-fixed" hidden></p>
+						<input type="text" id="tableNameInput" spellcheck="false" placeholder="Mineral or chemical name" list="tableMineralList" autocomplete="off">
+						<datalist id="tableMineralList"></datalist>
+						<p id="tableNameHint" class="table-hint"></p>
 					</div>
 
 					<div class="table-card">
 						<div class="table-card-head"><span class="table-card-title">Reference</span></div>
+						<label class="table-sublabel" for="tableReferenceIdInput">Reference ID</label>
+						<div class="table-inline">
+							<input type="text" id="tableReferenceIdInput" spellcheck="false" placeholder="26357" inputmode="numeric">
+							<button id="tableReferenceLookupBtn" class="cif-viewer-btn" type="button">Look up</button>
+						</div>
+						<p id="tableReferenceStatus" class="table-hint"></p>
 						<label class="table-sublabel" for="tableAuthorsInput">Authors</label>
 						<input type="text" id="tableAuthorsInput" spellcheck="false" placeholder="Smith J, Jones A">
 						<label class="table-sublabel" for="tableJournalInput">Journal, volume, year, pages</label>
@@ -933,9 +1368,10 @@ function cif_viewer_shortcode() {
 					<div class="table-card">
 						<div class="table-card-head">
 							<label for="tableCodeInput">AMCSD code</label>
-							<span class="table-optional">if it has one</span>
 						</div>
+						<label class="table-check"><input type="checkbox" id="tableNewRecordToggle"> New record: it gets the next AMCSD code when it is saved</label>
 						<input type="text" id="tableCodeInput" spellcheck="false" placeholder="0012345">
+						<p class="table-hint">Fill in the code of the record being rewritten, or tick New record for one that has none yet. A new record's code is only taken when Save as new record is clicked, below the AMC, so nothing is used up before then.</p>
 					</div>
 
 					<div class="table-card">
@@ -996,6 +1432,15 @@ function cif_viewer_shortcode() {
 						<div id="tableFormula" class="table-formula"></div>
 						<div id="tableToAmcStatus" class="table-notes"></div>
 						<textarea id="tableToAmcOutput" readonly rows="1"></textarea>
+						<div id="tableSaveBox" class="table-save">
+							<button id="saveTableToAmcRecordBtn" class="cif-viewer-btn" type="button">Save as new record</button>
+							<label class="table-check"><input type="checkbox" id="tableKeepPrivate"> Keep it private (hidden on AMCSD until made public in ODR)</label>
+							<p id="tableSaveStatus" class="table-hint"></p>
+						</div>
+						<div id="tableSendBox" class="table-save" hidden>
+							<button id="sendTableToAmcBtn" class="cif-viewer-btn" type="button" disabled>Send to AMC File</button>
+							<p id="sendTableToAmcStatus" class="table-hint"></p>
+						</div>
 					</div>
 				</div>
 

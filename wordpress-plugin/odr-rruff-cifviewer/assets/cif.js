@@ -220,11 +220,18 @@ function getApiField(apiRecord, fieldName) {
 // Text pasted from PDFs, Word, web pages and the API can use look-alike dashes
 // (Unicode minus, en/em dashes, non-breaking hyphens, full-width minus...) where
 // a negative sign or page range is meant. Those break number parsing and don't
-// belong in AMC/CIF files, so every one becomes the plain keyboard hyphen-minus.
-const MINUS_SIGN_RE = /[\u2010-\u2015\u2212\u2043\u02D7\uFE58\uFE63\uFF0D]/g;
+// belong in AMC/CIF files, so every one becomes the plain keyboard hyphen-minus. Text
+// copied from PDFs can also hold the Symbol font's minus (U+F02D, a private-use character
+// that shows as a box), superscript and heavy minus signs, and Windows-1252 dashes read
+// as Latin-1 (U+0096, U+0097).
+// Long dashes and rules (U+2E3A, U+2E3B, U+23AF, U+2500, U+2501) and the vertical-text
+// dashes (U+FE31, U+FE32) are the same, and so is a minus sign whose UTF-8 bytes were read
+// as Windows-1252 or Latin-1 ("âˆ’" for −, "â€“" for –, "â€”" for —).
+const MINUS_SIGN_RE = /[\u2010-\u2015\u2212\u2043\u02D7\uFE58\uFE63\uFF0D\u2796\u207B\u208B\uF02D\u0096\u0097\u2E3A\u2E3B\u23AF\u2500\u2501\uFE31\uFE32]/g;
+const MOJIBAKE_MINUS_RE = /\u00E2(?:\u02C6\u2019|\u0088\u0092|\u20AC[\u201C\u201D\u2018]|\u0080[\u0093\u0094\u0091])/g;
 
 function normalizeMinusSigns(text) {
-  return String(text).replace(MINUS_SIGN_RE, '-');
+  return String(text).replace(MOJIBAKE_MINUS_RE, '-').replace(MINUS_SIGN_RE, '-');
 }
 
 function convertHermannMauguinToWyckoffSpaceGroup(hmSpaceGroup) {
